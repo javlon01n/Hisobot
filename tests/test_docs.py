@@ -81,7 +81,7 @@ async def test_discount_note_date(t):
     assert "бугундан кейин" in await t.say(MAIN, "01.01.2999")
     assert "01.12.2025" in await t.say(MAIN, "01.12.2025")
     # Tovar olib tashlansa foiz qolgan summadan qayta hisoblanadi.
-    assert "2 897 280 сўм" in await t.press(MAIN, "dpop")
+    assert "2 897 280 сўм" in await t.press(MAIN, "dpop", arg="1-2")
 
 
 async def pay(t, shop, pid, kind, amount, who=MAIN):
@@ -155,3 +155,89 @@ async def test_duplicate_product_name(t):
     await t.press(MAIN, "dnewp")
     await t.say(MAIN, "бикин")
     assert "рўйхатда бор" in await t.press(MAIN, "dunit", arg="кг")
+
+
+async def saved(t):
+    shop, pid = await ready(t)
+    await reference(t, shop, pid)
+    await t.press(MAIN, "dsave")
+    return shop, pid, await t.scalar(select(Document.id))
+
+
+async def test_edit_document(t):
+    shop, pid, doc = await saved(t)
+    assert "5 067 200" in await t.press(MAIN, "dedit", shop, doc)
+    assert "Қайси товар" in await t.press(MAIN, "ddel")
+    await t.press(MAIN, "dpop", arg="0-2")
+    await t.press(MAIN, "dask", arg="note")
+    await t.say(MAIN, "тузатилди")
+    out = await t.press(MAIN, "dsave")
+    assert "1 848 000 сўм" in out and "тузатилди" in out
+    note = [m.text for m in t.bot.session.sent if getattr(m, "chat_id", 0) == CLIENT][0]
+    assert "таҳрирланди" in note
+    assert "Олдин: Сизга қарзмиз: 7 067 800 сўм" in note
+    assert "Сизга қарзмиз: 3 848 600 сўм" in note
+    assert await t.scalar(select(func.count(Line.id))) == 1
+    assert await t.scalar(select(func.count(Document.id))) == 1
+    hist = await t.press(MAIN, "hist", shop)
+    assert "5 067 200 сўм ўрнига 1 848 000 сўм" in hist and "эски қатор: Бикин, 25,15 кг" in hist
+
+
+async def test_edit_keeps_totals_discount_and_old_lines(t):
+    shop, pid, doc = await saved(t)
+    await t.press(MAIN, "dedit", shop, doc)
+    await t.press(MAIN, "dask", arg="discount")
+    await t.say(MAIN, "1000,50")
+    await t.press(MAIN, "dsave")
+    await t.press(MAIN, "dedit", shop, doc)
+    assert "5 066 199,50 сўм" in await t.press(MAIN, "dsave")
+
+
+async def test_edit_payment(t):
+    shop, pid = await ready(t)
+    await pay(t, shop, pid, "pay_out", "500")
+    doc = await t.scalar(select(Document.id))
+    await t.press(MAIN, "dedit", shop, doc)
+    await t.press(MAIN, "dask", arg="amount")
+    await t.say(MAIN, "600")
+    await t.press(MAIN, "dsave")
+    assert await t.scalar(select(Document.total)) == 60000
+
+
+async def add_helper(t, shop, role):
+    await t.press(MAIN, "mnew", shop)
+    await t.say(MAIN, PHONES[HELPER])
+    await t.press(MAIN, "mrole", arg=role)
+    await t.contact(HELPER)
+
+
+async def test_two_editors_do_not_overwrite(t):
+    shop, pid, doc = await saved(t)
+    await add_helper(t, shop, "admin")
+    for who in (MAIN, HELPER):
+        await t.press(who, "dedit", shop, doc)
+        await t.press(who, "dask", arg="note")
+        await t.say(who, f"изоҳ {who}")
+    await t.press(MAIN, "dsave")
+    assert "бу орада ўзгарган" in await t.press(HELPER, "dsave")
+    assert await t.scalar(select(Document.note)) == f"изоҳ {MAIN}"
+
+
+async def test_edit_is_guarded(t):
+    shop, pid, doc = await saved(t)
+    await add_helper(t, shop, "cashier")
+    assert "таҳрирлай олмайсиз" in await t.press(HELPER, "dedit", shop, doc)
+    await t.contact(STRANGER)
+    for who in (STRANGER, CLIENT):
+        assert "рухсатингиз йўқ" in await t.press(who, "dedit", shop, doc)
+    # Tahrir paytida bekor qilingan hujjat saqlanmaydi.
+    await t.press(MAIN, "dedit", shop, doc)
+    await t.press(MAIN, "dcan2", shop, doc)
+    assert "таҳрирлай олмайсиз" in await t.press(MAIN, "dsave")
+
+
+async def test_stale_delete_button(t):
+    shop, pid = await ready(t)
+    await reference(t, shop, pid)
+    await t.press(MAIN, "dpop", arg="0-2")
+    assert "Рўйхат ўзгарган" in await t.press(MAIN, "dpop", arg="0-2")
