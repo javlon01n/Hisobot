@@ -1,0 +1,106 @@
+"""Do'kon, admin va hamkor bilan amallar. Huquq chaqiruvchi tomonda tekshiriladi."""
+import calendar
+from datetime import date, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .access import TARIFFS, TRIAL_DAYS, Denied, check_member_limit, check_partner_limit
+from .config import today
+from .models import Audit, Member, Partner, Role, Shop, ShopPayment, User
+from .money import InputError, fmt_som
+
+ROLE_NAMES = {Role.main: "Бош админ", Role.admin: "Админ", Role.cashier: "Кассир"}
+
+
+def clean_name(text: str, limit: int = 100) -> str:
+    s = " ".join(text.split())
+    if not s or len(s) > limit:
+        raise InputError(f"Ном 1–{limit} белгидан иборат бўлсин")
+    return s
+
+
+def audit(s: AsyncSession, shop_id: int, user: User, text: str) -> None:
+    s.add(Audit(shop_id=shop_id, user_name=user.name, text=text[:400]))
+
+
+def add_months(d: date, n: int) -> date:
+    y, m = divmod(d.month - 1 + n, 12)
+    y, m = d.year + y, m + 1
+    return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+async def lock_shop(s: AsyncSession, shop_id: int) -> Shop:
+    """Bir vaqtdagi yozuvlar navbatga turadi (PostgreSQL da)."""
+    return await s.scalar(select(Shop).where(Shop.id == shop_id).with_for_update())
+
+
+async def open_shop(s: AsyncSession, owner: User, name: str, phone: str, tariff: str) -> Shop:
+    if tariff not in TARIFFS:
+        raise Denied("Бундай тариф йўқ")
+    shop = Shop(name=clean_name(name), tariff=tariff,
+                paid_until=today() + timedelta(days=TRIAL_DAYS))
+    s.add(shop)
+    await s.flush()
+    s.add(Member(shop_id=shop.id, phone=phone, role=Role.main))
+    audit(s, shop.id, owner, f"Дўкон очилди, бош админ {phone}")
+    return shop
+
+
+async def pay_subscription(s: AsyncSession, owner: User, shop: Shop, months: int, amount: int) -> None:
+    if not 1 <= months <= 24:
+        raise InputError("Ой сони 1 дан 24 гача бўлсин")
+    shop.paid_until = add_months(max(shop.paid_until, today()), months)
+    s.add(ShopPayment(shop_id=shop.id, amount=amount, months=months))
+    audit(s, shop.id, owner, f"Обуна: {months} ой, {fmt_som(amount)}")
+
+
+async def add_member(s: AsyncSession, user: User, shop: Shop, phone: str, role: Role) -> Member:
+    if role == Role.main:
+        raise Denied("Бош админ битта бўлади")
+    await lock_shop(s, shop.id)
+    m = await s.scalar(select(Member).where(Member.shop_id == shop.id, Member.phone == phone))
+    if m and m.active:
+        raise InputError("Бу рақам админлар орасида бор")
+    await check_member_limit(s, shop)
+    if m:
+        m.active, m.role = True, role
+    else:
+        m = Member(shop_id=shop.id, phone=phone, role=role)
+        s.add(m)
+    await s.flush()
+    audit(s, shop.id, user, f"{ROLE_NAMES[role]} қўшилди: {phone}")
+    return m
+
+
+async def remove_member(s: AsyncSession, user: User, shop: Shop, member_id: int) -> None:
+    m = await s.scalar(select(Member).where(Member.id == member_id, Member.shop_id == shop.id))
+    if not m or m.role == Role.main:
+        raise Denied("Бу админни олиб ташлаб бўлмайди")
+    m.active = False
+    audit(s, shop.id, user, f"Админ олиб ташланди: {m.phone}")
+
+
+async def members(s: AsyncSession, shop_id: int) -> list[Member]:
+    q = select(Member).where(Member.shop_id == shop_id, Member.active).order_by(Member.id)
+    return list(await s.scalars(q))
+
+
+async def add_partner(
+    s: AsyncSession, user: User, shop: Shop, name: str, phone: str | None, opening: int
+) -> Partner:
+    await lock_shop(s, shop.id)
+    await check_partner_limit(s, shop)
+    if phone and await s.scalar(
+        select(Partner.id).where(Partner.shop_id == shop.id, Partner.phone == phone)
+    ):
+        raise InputError("Бу рақам бошқа ҳамкорга ёзилган")
+    p = Partner(shop_id=shop.id, name=clean_name(name), phone=phone, opening=opening)
+    s.add(p)
+    await s.flush()
+    audit(s, shop.id, user, f"Ҳамкор қўшилди: {p.name}")
+    return p
+
+
+async def registered(s: AsyncSession, phone: str | None) -> User | None:
+    return await s.scalar(select(User).where(User.phone == phone)) if phone else None
