@@ -1,6 +1,7 @@
 """Kirim, chiqim, to'lov va qaytarish."""
 import logging
 import re
+from collections import Counter
 from dataclasses import asdict
 from datetime import date
 from uuid import uuid4
@@ -65,6 +66,26 @@ def doc_text(doc, shop_name: str, for_partner: bool) -> str:
         out.append(f"Изоҳ: {esc(doc.note)}")
     out.append(f"Ёзган: {esc(doc.author.name)}")
     return "\n\n".join(out)
+
+
+def state_of(doc) -> dict:
+    """Tahrirdan oldingi va keyingi holatni solishtirish uchun nusxa."""
+    return {
+        "Сана": f"{doc.doc_date:%d.%m.%Y}", "Чегирма": fmt_som(doc.discount),
+        "Жами": fmt_som(doc.total), "Изоҳ": doc.note or "йўқ",
+        "lines": [f"{x.name}: {fmt_qty(x.qty, x.unit)} × {fmt_money(x.price)} = {fmt_money(x.total)}"
+                  for x in doc.lines]}
+
+
+def changes(old: dict, new: dict) -> str:
+    removed = list((Counter(old["lines"]) - Counter(new["lines"])).elements())
+    added = list((Counter(new["lines"]) - Counter(old["lines"])).elements())
+    out = [f"➖ {esc(x)}" for x in removed] + [f"➕ {esc(x)}" for x in added]
+    if len(out) > 12:
+        out = out[:12] + [f"... яна {len(out) - 12} та қатор"]
+    out += [f"{k}: {esc(old[k])} → {esc(new[k])}" for k in ("Сана", "Чегирма", "Изоҳ", "Жами")
+            if old[k] != new[k]]
+    return "\n".join(out)
 
 
 async def notify(bot, s, shop, doc, actor, event: str, old_effect: int = 0) -> bool:
@@ -368,13 +389,16 @@ def make() -> Router:
         d, shop, member, p = await load(s, user, state)
         if d.get("doc"):
             doc = await shop_document(s, shop.id, d["doc"])
-            effect_old = ledger.effect(doc)
+            effect_old, old = ledger.effect(doc), state_of(doc)
             await D.update(
                 s, user, member, shop, doc, d["seen"], items_of(d), d["amount"], d["discount"],
                 d["note"] or None, date.fromisoformat(d["day"]))
             await s.commit()
             await state.clear()
-            await notify(c.bot, s, shop, doc, user, "✏️ Ҳужжат таҳрирланди", effect_old)
+            diff = changes(old, state_of(doc))
+            if diff:  # hech narsa o'zgarmagan bo'lsa, hamkor bezovta qilinmaydi
+                await notify(c.bot, s, shop, doc, user,
+                             f"✏️ <b>Ҳужжат таҳрирланди</b>\n\n<b>Нима ўзгарди:</b>\n{diff}", effect_old)
             await view(c, s, user, shop.id, doc.id)
             return
         doc, created = await D.create(

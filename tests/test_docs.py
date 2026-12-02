@@ -174,7 +174,9 @@ async def test_edit_document(t):
     out = await t.press(MAIN, "dsave")
     assert "1 848 000 сўм" in out and "тузатилди" in out
     note = [m.text for m in t.bot.session.sent if getattr(m, "chat_id", 0) == CLIENT][0]
-    assert "таҳрирланди" in note
+    assert "Ҳужжат таҳрирланди" in note and "Нима ўзгарди" in note
+    assert "➖ Бикин: 25,15 кг × 128 000 = 3 219 200" in note and "➖ Мол ёғи" not in note
+    assert "Жами: 5 067 200 сўм → 1 848 000 сўм" in note and "Изоҳ: йўқ → тузатилди" in note
     assert "Олдин: Сизга қарзмиз: 7 067 800 сўм" in note
     assert "Сизга қарзмиз: 3 848 600 сўм" in note
     assert await t.scalar(select(func.count(Line.id))) == 1
@@ -191,6 +193,8 @@ async def test_edit_keeps_totals_discount_and_old_lines(t):
     await t.press(MAIN, "dsave")
     await t.press(MAIN, "dedit", shop, doc)
     assert "5 066 199,50 сўм" in await t.press(MAIN, "dsave")
+    # O'zgarish bo'lmasa, hamkorga xabar bormaydi.
+    assert not [m for m in t.bot.session.sent if getattr(m, "chat_id", 0) == CLIENT]
 
 
 async def test_edit_payment(t):
