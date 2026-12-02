@@ -1,0 +1,139 @@
+from datetime import date, datetime
+from enum import StrEnum
+
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, String, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from .config import now
+
+
+class Role(StrEnum):
+    main = "main"
+    admin = "admin"
+    cashier = "cashier"
+
+
+class Kind(StrEnum):
+    purchase = "purchase"
+    sale = "sale"
+    pay_in = "pay_in"
+    pay_out = "pay_out"
+    return_in = "return_in"
+    return_out = "return_out"
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    phone: Mapped[str | None] = mapped_column(String(20), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    # Tanlangan panel: "owner", "shop:3" yoki "partner:12". Huquq har safar qayta tekshiriladi.
+    context: Mapped[str | None] = mapped_column(String(40))
+
+
+class Shop(Base):
+    __tablename__ = "shops"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    requisites: Mapped[str | None] = mapped_column(String(500))
+    tariff: Mapped[str] = mapped_column(String(20))
+    paid_until: Mapped[date]
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class ShopPayment(Base):
+    """Do'konning platformaga to'lagan obunasi."""
+
+    __tablename__ = "shop_payments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), index=True)
+    amount: Mapped[int] = mapped_column(BigInteger)
+    months: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Member(Base):
+    __tablename__ = "members"
+    __table_args__ = (UniqueConstraint("shop_id", "phone"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), index=True)
+    phone: Mapped[str] = mapped_column(String(20), index=True)
+    role: Mapped[Role] = mapped_column(String(10))
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+class Partner(Base):
+    __tablename__ = "partners"
+    # Bitta raqam do'kon ichida bitta hamkorga tegishli: hisoblar aralashmaydi.
+    __table_args__ = (UniqueConstraint("shop_id", "phone"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    phone: Mapped[str | None] = mapped_column(String(20), index=True)
+    opening: Mapped[int] = mapped_column(BigInteger, default=0)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Product(Base):
+    __tablename__ = "products"
+    __table_args__ = (UniqueConstraint("shop_id", "name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    unit: Mapped[str] = mapped_column(String(10))
+
+
+class Document(Base):
+    __tablename__ = "documents"
+    __table_args__ = (
+        UniqueConstraint("shop_id", "number"),
+        CheckConstraint("total > 0"),
+        CheckConstraint("discount >= 0"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), index=True)
+    partner_id: Mapped[int] = mapped_column(ForeignKey("partners.id"), index=True)
+    number: Mapped[str] = mapped_column(String(20))
+    kind: Mapped[Kind] = mapped_column(String(12))
+    doc_date: Mapped[date] = mapped_column(index=True)
+    discount: Mapped[int] = mapped_column(BigInteger, default=0)
+    total: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(String(300))
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    cancelled_at: Mapped[datetime | None]
+    cancelled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    # "Saqlash" ikki marta bosilsa ham bitta hujjat yoziladi.
+    request_key: Mapped[str] = mapped_column(String(40), unique=True)
+
+    lines: Mapped[list["Line"]] = relationship(lazy="selectin", order_by="Line.id")
+    partner: Mapped[Partner] = relationship(lazy="selectin")
+    author: Mapped[User] = relationship(lazy="selectin", foreign_keys=[author_id])
+
+
+class Line(Base):
+    __tablename__ = "document_lines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    # Nomi va birligi nusxalanadi: katalog o'zgarsa ham eski hujjat o'zgarmaydi.
+    name: Mapped[str] = mapped_column(String(80))
+    unit: Mapped[str] = mapped_column(String(10))
+    qty: Mapped[int] = mapped_column(BigInteger)
+    price: Mapped[int] = mapped_column(BigInteger)
+    total: Mapped[int] = mapped_column(BigInteger)
+
+
+class Audit(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), index=True)
+    user_name: Mapped[str] = mapped_column(String(200))
+    text: Mapped[str] = mapped_column(String(400))
+    created_at: Mapped[datetime] = mapped_column(default=now)
