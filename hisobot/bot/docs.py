@@ -411,6 +411,6 @@ def make() -> Router:
         shop, p = await require_partner(s, user, callback_data.shop)
         doc = await partner_document(s, p, callback_data.id)
         await show(c, doc_text(doc, shop.name, True), kb(
-            [btn("📥 PDF", "cdpdf", p.id, doc.id)], [btn("⬅️ Ҳужжатлар", "cdl", id=p.id)]))
+            [btn("📥 PDF", "cdpdf", p.id, doc.id), btn("❓ Савол", "ask", p.id, doc.id)], [btn("⬅️ Ҳужжатлар", "cdl", id=p.id)]))
 
     return r

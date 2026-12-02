@@ -104,3 +104,13 @@ async def add_partner(
 
 async def registered(s: AsyncSession, phone: str | None) -> User | None:
     return await s.scalar(select(User).where(User.phone == phone)) if phone else None
+
+
+async def set_partner_phone(s: AsyncSession, user: User, p: Partner, phone: str) -> None:
+    await lock_shop(s, p.shop_id)
+    if await s.scalar(select(Partner.id).where(
+        Partner.shop_id == p.shop_id, Partner.phone == phone, Partner.id != p.id
+    )):
+        raise InputError("Бу рақам бошқа ҳамкорга ёзилган")
+    audit(s, p.shop_id, user, f"{p.name} рақами: {p.phone or 'йўқ'} ўрнига {phone}")
+    p.phone = phone

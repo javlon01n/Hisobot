@@ -39,6 +39,7 @@ async def panel(event, s, user, shop_id: int) -> None:
         [btn("👥 Ҳамкорлар", "pl", shop.id)],
         [btn("📈 Ҳисобот", "rep", shop.id, arg="month")] if Perm.reports in perms else [],
         [btn("🔑 Админлар", "ml", shop.id)] if Perm.manage in perms else [],
+        [btn("⚙️ Созламалар", "set", shop.id)] if Perm.manage in perms else [],
         [btn("🏠 Бош саҳифа", "home")],
     ))
 
@@ -58,7 +59,7 @@ async def partner_list(event, s, user, shop_id: int, page: int = 0) -> None:
 
 
 async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
-    shop, _ = await require_member(s, user, shop_id)
+    shop, m = await require_member(s, user, shop_id)
     p = await shop_partner(s, shop.id, partner_id)
     b = await ledger.balance(s, p)
     if not p.phone:
@@ -73,6 +74,8 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
         *([[btn("➕ Кирим", "dnew", shop.id, p.id, "purchase"), btn("➕ Чиқим", "dnew", shop.id, p.id, "sale")],
            [btn("💵 Тўлов", "dnew", shop.id, p.id, "pay"), btn("↩️ Қайтариш", "dnew", shop.id, p.id, "ret")]]
           if can_write(shop) else []),
+        [btn("📱 Рақамни ўзгартириш", "pphone", shop.id, p.id)]
+        if can_write(shop) and Perm.catalog in ROLE_PERMS[Role(m.role)] else [],
         [btn("📄 Ҳужжатлар", "dl", shop.id, p.id), btn("📊 Акт сверка", "ak", shop.id, p.id)], [btn("⬅️ Орқага", "pl", shop.id)]))
 
 

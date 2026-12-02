@@ -5,7 +5,6 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import ledger
 from .access import Denied, can_cancel
 from .config import now, today
 from .models import Document, Kind, Line, Member, Partner, Product, Shop, User
