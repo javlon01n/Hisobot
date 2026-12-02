@@ -1,4 +1,5 @@
 """Hujjat yozish, ko'rish va bekor qilish qoidalari."""
+import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .access import Denied, can_cancel
 from .config import now, today
 from .models import Document, Kind, Line, Member, Partner, Product, Shop, User
-from .money import MAX_MONEY, InputError, fmt_som, line_total, parse_discount, price_from_total
+from .money import MAX_MONEY, InputError, fmt_money, fmt_qty, fmt_som, line_total, parse_discount, price_from_total
 from .shops import audit, clean_name, lock_shop
 
 UNITS = ("кг", "дона", "литр", "қоп")
@@ -71,6 +72,30 @@ def parse_date(text: str) -> date:
     return d
 
 
+def _lines(items) -> list[Line]:
+    return [Line(product_id=i.product_id, name=i.name, unit=i.unit, qty=i.qty,
+                 price=i.price, total=i.total) for i in items]
+
+
+async def _check(s: AsyncSession, shop_id: int, kind: Kind, items, amount: int, discount: str) -> tuple[int, int]:
+    """Yozish va tahrirlash uchun umumiy tekshiruv: chegirma va yakuniy jami."""
+    if kind in PAYMENTS:
+        if items or amount <= 0:
+            raise InputError("Тўлов суммасини ёзинг")
+        off, total = 0, amount
+    else:
+        if not items:
+            raise InputError("Камида битта товар қўшинг")
+        if len(items) > MAX_LINES:
+            raise InputError(f"Бир ҳужжатда {MAX_LINES} тагача товар бўлади")
+        found = set(await s.scalars(select(Product.id).where(
+            Product.shop_id == shop_id, Product.id.in_({i.product_id for i in items}))))
+        if found != {i.product_id for i in items}:
+            raise Denied("Товар топилмади")
+        _, off, total = totals(items, discount)
+    return off, total
+
+
 async def create(
     s: AsyncSession, user: User, shop: Shop, partner: Partner, kind: Kind, key: str,
     items: list[Item] = (), amount: int = 0, discount: str = "",
@@ -85,20 +110,7 @@ async def create(
         if old.shop_id != shop.id:
             raise Denied("Ҳужжат топилмади")
         return old, False
-    if kind in PAYMENTS:
-        if items or amount <= 0:
-            raise InputError("Тўлов суммасини ёзинг")
-        off, total = 0, amount
-    else:
-        if not items:
-            raise InputError("Камида битта товар қўшинг")
-        if len(items) > MAX_LINES:
-            raise InputError(f"Бир ҳужжатда {MAX_LINES} тагача товар бўлади")
-        found = set(await s.scalars(select(Product.id).where(
-            Product.shop_id == shop.id, Product.id.in_({i.product_id for i in items}))))
-        if found != {i.product_id for i in items}:
-            raise Denied("Товар топилмади")
-        _, off, total = totals(items, discount)
+    off, total = await _check(s, shop.id, kind, items, amount, discount)
     prefix = PREFIX[kind]
     n = await s.scalar(select(func.count()).where(
         Document.shop_id == shop.id, Document.number.like(f"{prefix}-%")))
@@ -106,14 +118,52 @@ async def create(
         shop_id=shop.id, partner_id=partner.id, number=f"{prefix}-{n + 1:06d}", kind=kind,
         doc_date=day or today(), discount=off, total=total, note=note,
         author_id=user.id, request_key=key,
-        lines=[Line(product_id=i.product_id, name=i.name, unit=i.unit, qty=i.qty,
-                    price=i.price, total=i.total) for i in items],
+        lines=_lines(items),
     )
     doc.partner, doc.author = partner, user
     s.add(doc)
     await s.flush()
     audit(s, shop.id, user, f"{doc.number} {SHOP_NAMES[kind]}: {partner.name}, {fmt_som(total)}")
     return doc, True
+
+
+def fingerprint(doc: Document) -> str:
+    """Hujjatning hozirgi holati: ikki kishi bir vaqtda tahrirlasa, birinchisi yo'qolmaydi."""
+    raw = [doc.doc_date.isoformat(), doc.discount, doc.total, doc.note, bool(doc.cancelled_at)]
+    raw += [(x.product_id, x.qty, x.price, x.total) for x in doc.lines]
+    return hashlib.sha256(repr(raw).encode()).hexdigest()[:32]
+
+
+async def update(
+    s: AsyncSession, user: User, member: Member, shop: Shop, doc: Document, seen: str,
+    items: list[Item], amount: int, discount: str, note: str | None, day: date,
+) -> int:
+    """Tahrirlaydi, eski holatni tarixga yozadi va eski jamini qaytaradi."""
+    await lock_shop(s, shop.id)
+    await s.refresh(doc)
+    await s.refresh(doc, ["lines"])
+    if doc.shop_id != shop.id or not can_cancel(member, user, doc):
+        raise Denied("Бу ҳужжатни таҳрирлай олмайсиз")
+    if fingerprint(doc) != seen:
+        raise InputError("Ҳужжат бу орада ўзгарган. Уни қайта очинг.")
+    off, total = await _check(s, shop.id, Kind(doc.kind), items, amount, discount)
+    old_total = doc.total
+    audit(s, shop.id, user, f"{doc.number} таҳрирланди: {fmt_som(old_total)} ўрнига {fmt_som(total)}. "
+          f"Эски сана {doc.doc_date:%d.%m.%Y}, чегирма {fmt_som(doc.discount)}")
+    if doc.note:
+        audit(s, shop.id, user, f"{doc.number} эски изоҳ: {doc.note}")
+    for x in doc.lines:
+        audit(s, shop.id, user, f"{doc.number} эски қатор: {x.name}, {fmt_qty(x.qty, x.unit)} × "
+              f"{fmt_money(x.price)} = {fmt_money(x.total)}")
+    for x in list(doc.lines):
+        await s.delete(x)
+    await s.flush()
+    s.expire(doc, ["lines"])
+    await s.refresh(doc, ["lines"])
+    doc.lines.extend(_lines(items))
+    doc.discount, doc.total, doc.note, doc.doc_date = off, total, note, day
+    await s.flush()
+    return old_total
 
 
 async def cancel(s: AsyncSession, user: User, member: Member, doc: Document) -> None:
