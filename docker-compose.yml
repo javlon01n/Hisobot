@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hisobot
+      POSTGRES_DB: hisobot
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD ni .env ga yozing}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hisobot"]
+      interval: 5s
+      retries: 10
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://hisobot:${DB_PASSWORD}@db:5432/hisobot
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  db:
