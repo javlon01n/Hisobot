@@ -35,6 +35,7 @@ async def test_akt(t):
     assert "Бошида: Мен қарздорман: 2 000 600 сўм" in out
     assert "Охирида: <b>Мен қарздорман: 6 067 800 сўм</b>" in out
     text = pdf_text(t)
+    assert "Солиштирма далолатнома" in text
     assert "5 067 200" in text and "6 067 800" in text and "Мол ёғи" in text
     assert "Сизга қарзмиз: 6 067 800 сўм" in await t.press(CLIENT, "cak", id=pid, arg="month")
     assert "Охирги ҳисоб" in pdf_text(t)

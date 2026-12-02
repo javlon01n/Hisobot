@@ -1,4 +1,4 @@
-"""Hisobotlar va akt sverka uchun ma'lumot."""
+"""Hisobotlar va solishtirma dalolatnoma uchun ma'lumot."""
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta

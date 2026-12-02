@@ -76,7 +76,7 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
           if can_write(shop) else []),
         [btn("📱 Рақамни ўзгартириш", "pphone", shop.id, p.id)]
         if can_write(shop) and Perm.catalog in ROLE_PERMS[Role(m.role)] else [],
-        [btn("📄 Ҳужжатлар", "dl", shop.id, p.id), btn("📊 Акт сверка", "ak", shop.id, p.id)], [btn("⬅️ Орқага", "pl", shop.id)]))
+        [btn("📄 Ҳужжатлар", "dl", shop.id, p.id), btn("📊 Далолатнома", "ak", shop.id, p.id)], [btn("⬅️ Орқага", "pl", shop.id)]))
 
 
 async def member_list(event, s, user, shop_id: int) -> None:

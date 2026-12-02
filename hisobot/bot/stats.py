@@ -1,4 +1,4 @@
-"""Hisobotlar, akt sverka va PDF tugmalari."""
+"""Hisobotlar, solishtirma dalolatnoma va PDF tugmalari."""
 import asyncio
 
 from aiogram import F, Router
@@ -42,11 +42,11 @@ async def send_akt(event, shop, p, dates, for_partner: bool) -> None:
     m = event if isinstance(event, Message) else event.message
     word = ledger.balance_for_partner if for_partner else ledger.balance_for_shop
     await m.answer(
-        f"📊 <b>Акт сверка</b>, {esc(shop.name if for_partner else p.name)}\n"
+        f"📊 <b>Солиштирма далолатнома</b>, {esc(shop.name if for_partner else p.name)}\n"
         f"{start:%d.%m.%Y} – {end:%d.%m.%Y}\n\nБошида: {word(st.opening)}\n"
         f"Дўкон берди: {fmt_som(st.given)}\nДўкон олди: {fmt_som(st.taken)}\n"
         f"Охирида: <b>{word(st.closing)}</b>\nҲужжатлар: {len(st.docs)}")
-    await send_pdf(event, data, f"akt-{start:%Y%m%d}-{end:%Y%m%d}.pdf")
+    await send_pdf(event, data, f"dalolatnoma-{start:%Y%m%d}-{end:%Y%m%d}.pdf")
 
 
 async def target(s, user, client: bool, shop_id: int, pid: int):
@@ -103,7 +103,7 @@ def make() -> Router:
         back = btn("⬅️ Орқага", "cl", id=p.id) if client else btn("⬅️ Орқага", "p", shop.id, p.id)
         if not callback_data.arg:
             await state.clear()
-            await show(c, f"📊 Акт сверка: {esc(shop.name if client else p.name)}\nДаврни танланг:",
+            await show(c, f"📊 Солиштирма далолатнома: {esc(shop.name if client else p.name)}\nДаврни танланг:",
                        period_kb(callback_data.do, callback_data.shop, p.id, back))
         elif callback_data.arg == "own":
             await state.set_state(Ask.dates)

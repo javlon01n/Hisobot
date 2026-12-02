@@ -1,4 +1,4 @@
-"""Hisob-faktura va akt sverka PDF. A4, kirill harfida."""
+"""Hisob-faktura va solishtirma dalolatnoma PDF. A4, kirill harfida."""
 import os
 from pathlib import Path
 
@@ -122,7 +122,7 @@ def _side(b: int, partner: Partner) -> str:
 
 def akt(shop: Shop, partner: Partner, st: Statement) -> bytes:
     p = Page(shop)
-    p.text("B", 15, "Акт сверка", "C")
+    p.text("B", 15, "Солиштирма далолатнома", "C")
     p.text("", 10, f"{st.start:%d.%m.%Y} – {st.end:%d.%m.%Y}", "C")
     p.ln(2)
     p.text("", 10, f"Дўкон: {shop.name}\nҲамкор: {partner.name}")

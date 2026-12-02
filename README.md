@@ -1,6 +1,6 @@
 # Hisobot
 
-Ko'p do'konli hisob-kitob Telegram boti: kirim, chiqim, to'lov, qaytarish, qoldiq, hisobot, akt sverka va PDF.
+Ko'p do'konli hisob-kitob Telegram boti: kirim, chiqim, to'lov, qaytarish, qoldiq, hisobot, solishtirma dalolatnoma va PDF.
 Bitta bot, har bir do'kon faqat o'z hisobini ko'radi. Hamkor o'z raqami bilan kirib, faqat o'z hisobini ko'radi.
 
 ## Kompyuterda ishga tushirish
