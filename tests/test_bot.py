@@ -131,7 +131,7 @@ async def test_stranger_cannot_use_buttons(t):
                       ("cl", 0, pid), ("pnew", shop, 0), ("mnew", shop, 0)):
         assert "рухсатингиз йўқ" in await t.press(STRANGER, do, sh, i)
     for do in ("own", "onew", "oshop", "oact", "opay"):
-        assert await t.press(STRANGER, do, shop) == ""
+        assert "эскирган" in await t.press(STRANGER, do, shop)
 
 
 async def test_admin_added_then_removed(t):
