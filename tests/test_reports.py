@@ -1,0 +1,116 @@
+from datetime import date
+from io import BytesIO
+
+import pytest
+from aiogram.methods import SendDocument
+from pypdf import PdfReader
+from sqlalchemy import select
+
+from hisobot import reports
+from hisobot.config import today
+from hisobot.models import Document, Kind, Shop
+from hisobot.money import InputError
+from test_bot import CLIENT, HELPER, MAIN, PHONES, STRANGER, t  # noqa: F401
+from test_docs import pay, ready, reference
+
+
+def pdf_text(t):
+    files = [m for m in t.bot.session.sent if isinstance(m, SendDocument)]
+    assert len(files) == 1
+    pages = PdfReader(BytesIO(files[0].document.data)).pages
+    return " ".join(" ".join(p.extract_text() for p in pages).split())
+
+
+async def filled(t):
+    shop, pid = await ready(t)
+    await reference(t, shop, pid)
+    await t.press(MAIN, "dsave")
+    await pay(t, shop, pid, "pay_out", "1000000")
+    return shop, pid
+
+
+async def test_akt(t):
+    shop, pid = await filled(t)
+    out = await t.press(MAIN, "ak", shop, pid, "month")
+    assert "Бошида: Мен қарздорман: 2 000 600 сўм" in out
+    assert "Охирида: <b>Мен қарздорман: 6 067 800 сўм</b>" in out
+    text = pdf_text(t)
+    assert "5 067 200" in text and "6 067 800" in text and "Мол ёғи" in text
+    assert "Сизга қарзмиз: 6 067 800 сўм" in await t.press(CLIENT, "cak", id=pid, arg="month")
+    assert "Охирги ҳисоб" in pdf_text(t)
+
+
+async def test_akt_own_dates_and_cancelled(t):
+    shop, pid = await filled(t)
+    doc = await t.scalar(select(Document.id).where(Document.kind == Kind.pay_out))
+    await t.press(MAIN, "dcan2", shop, doc)
+    await t.press(MAIN, "ak", shop, pid, "own")
+    assert "шундай ёзинг" in await t.say(MAIN, "31.02.2026-01.03.2026")
+    d = f"{today():%d.%m.%Y}"
+    out = await t.say(MAIN, f"{d}-{d}")
+    assert "7 067 800" in out and "Ҳужжатлар: 1" in out
+
+
+async def test_invoice_pdf(t):
+    shop, pid = await filled(t)
+    doc = await t.scalar(select(Document.id).where(Document.kind == Kind.purchase))
+    await t.press(MAIN, "dpdf", shop, doc)
+    text = pdf_text(t)
+    assert "Олдинги ҳисоб: Қассоб <Сардор>га дўкон қарздор: 2 000 600" in text
+    assert "Янги ҳисоб: Қассоб <Сардор>га дўкон қарздор: 7 067 800" in text
+    assert "Ҳисоб-фактура К-000001" in text and "25,15 кг" in text and "5 067 200" in text
+    await t.press(CLIENT, "cdpdf", pid, doc)
+    assert "Сиздан олинди" in pdf_text(t)
+
+
+async def test_report_and_debts(t):
+    shop, pid = await filled(t)
+    out = await t.press(MAIN, "rep", shop, arg="day")
+    assert "Кирим: <b>5 067 200</b>" in out and "Бикин: 25,15 кг" in out
+    assert "Мен қарздорман: 6 067 800 сўм" in await t.press(MAIN, "debt", shop)
+
+
+async def test_private(t):
+    shop, pid = await filled(t)
+    doc = await t.scalar(select(Document.id))
+    await t.contact(STRANGER)
+    await t.press(MAIN, "mnew", shop)
+    await t.say(MAIN, PHONES[HELPER])
+    await t.press(MAIN, "mrole", arg="cashier")
+    await t.contact(HELPER)
+    for do, a, b, c in (("rep", shop, 0, "day"), ("debt", shop, 0, ""), ("ak", shop, pid, "month"),
+                        ("cak", 0, pid, "month"), ("dpdf", shop, doc, ""), ("cdpdf", pid, doc, "")):
+        assert "рухсатингиз йўқ" in await t.press(STRANGER, do, a, b, c)
+    assert "рухсатингиз йўқ" in await t.press(HELPER, "rep", shop, arg="day")
+    assert "рухсатингиз йўқ" in await t.press(HELPER, "debt", shop)
+
+
+async def test_statements_join(t):
+    """Bir davrning oxirgi qoldig'i keyingi davrning boshiga teng."""
+    shop, pid = await filled(t)
+    from hisobot.access import shop_partner
+    async with t.sessions() as s:
+        p = await shop_partner(s, shop, pid)
+        a = await reports.statement(s, p, date(2000, 1, 1), today())
+        b = await reports.statement(s, p, date(2999, 1, 1), date(2999, 1, 2))
+        assert a.closing == b.opening == -606_780_000
+
+
+def test_periods(monkeypatch):
+    monkeypatch.setattr(reports, "today", lambda: date(2026, 1, 15))
+    assert reports.period("prev") == (date(2025, 12, 1), date(2025, 12, 31))
+    assert reports.period("month") == (date(2026, 1, 1), date(2026, 1, 15))
+    with pytest.raises(InputError):
+        reports.parse_period("05.01.2026-01.01.2026")
+
+
+async def test_long_akt_and_html(t):
+    from hisobot import pdf
+    from hisobot.access import shop_partner
+    shop_id, pid = await filled(t)
+    async with t.sessions() as s:
+        shop = await s.get(Shop, shop_id)
+        p = await shop_partner(s, shop_id, pid)
+        st = await reports.statement(s, p, date(2000, 1, 1), today())
+        st.docs = st.docs * 60
+        assert len(PdfReader(BytesIO(pdf.akt(shop, p, st))).pages) > 3
