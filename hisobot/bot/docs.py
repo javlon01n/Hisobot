@@ -85,7 +85,8 @@ async def notify(bot, s, shop, doc, actor, event: str) -> bool:
         targets.append((client, True, f"{event}\n\n{doc_text(doc, shop.name, True)}\n\n"
                         f"Олдин: {ledger.balance_for_partner(before)}\n"
                         f"Энди: <b>{ledger.balance_for_partner(b)}</b>",
-                        kb([btn("📒 Менинг ҳисобим", "cl", id=p.id)])))
+                        kb([btn("📥 PDF", "cdpdf", p.id, doc.id)],
+                           [btn("📒 Менинг ҳисобим", "cl", id=p.id)])))
     if boss and boss.id != actor.id and (not client or boss.id != client.id):
         targets.append((boss, False, f"{event}\n\n{doc_text(doc, shop.name, False)}",
                         kb([btn("Очиш", "d", shop.id, doc.id)])))
@@ -173,6 +174,7 @@ async def view(event, s, user, shop_id: int, doc_id: int) -> None:
     shop, m = await require_member(s, user, shop_id)
     doc = await shop_document(s, shop.id, doc_id)
     await show(event, doc_text(doc, shop.name, False), kb(
+        [btn("📥 PDF", "dpdf", shop.id, doc.id)],
         [btn("❌ Бекор қилиш", "dcan", shop.id, doc.id)] if can_cancel(m, user, doc) else [],
         [btn("⬅️ Ҳужжатлар", "dl", shop.id, doc.partner_id)]))
 
@@ -408,6 +410,7 @@ def make() -> Router:
     async def client_doc(c: CallbackQuery, callback_data: Cb, s, user):
         shop, p = await require_partner(s, user, callback_data.shop)
         doc = await partner_document(s, p, callback_data.id)
-        await show(c, doc_text(doc, shop.name, True), kb([btn("⬅️ Ҳужжатлар", "cdl", id=p.id)]))
+        await show(c, doc_text(doc, shop.name, True), kb(
+            [btn("📥 PDF", "cdpdf", p.id, doc.id)], [btn("⬅️ Ҳужжатлар", "cdl", id=p.id)]))
 
     return r

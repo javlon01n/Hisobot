@@ -37,6 +37,7 @@ async def panel(event, s, user, shop_id: int) -> None:
         text += "\n\n⛔️ Янги ёзув киритиш ёпилган. Эски маълумотлар кўринади."
     await show(event, text, kb(
         [btn("👥 Ҳамкорлар", "pl", shop.id)],
+        [btn("📈 Ҳисобот", "rep", shop.id, arg="month")] if Perm.reports in perms else [],
         [btn("🔑 Админлар", "ml", shop.id)] if Perm.manage in perms else [],
         [btn("🏠 Бош саҳифа", "home")],
     ))
@@ -72,7 +73,7 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
         *([[btn("➕ Кирим", "dnew", shop.id, p.id, "purchase"), btn("➕ Чиқим", "dnew", shop.id, p.id, "sale")],
            [btn("💵 Тўлов", "dnew", shop.id, p.id, "pay"), btn("↩️ Қайтариш", "dnew", shop.id, p.id, "ret")]]
           if can_write(shop) else []),
-        [btn("📄 Ҳужжатлар", "dl", shop.id, p.id)], [btn("⬅️ Орқага", "pl", shop.id)]))
+        [btn("📄 Ҳужжатлар", "dl", shop.id, p.id), btn("📊 Акт сверка", "ak", shop.id, p.id)], [btn("⬅️ Орқага", "pl", shop.id)]))
 
 
 async def member_list(event, s, user, shop_id: int) -> None:

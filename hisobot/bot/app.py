@@ -9,7 +9,7 @@ from sqlalchemy import select
 from ..access import Denied
 from ..models import User
 from ..money import InputError
-from . import docs, owner, shop, start
+from . import docs, owner, shop, start, stats
 
 log = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ def build(sessions, owner_ids) -> Dispatcher:
     dp.callback_query.filter(F.message.chat.type == "private")
     for observer in (root.message, root.callback_query):
         observer.outer_middleware(Context(sessions, owner_ids))
-    root.include_routers(start.make(), owner.make(), shop.make(), docs.make())
+    root.include_routers(start.make(), owner.make(), shop.make(), docs.make(), stats.make())
     last = Router()
     last.callback_query.register(_stale)
     root.include_router(last)
