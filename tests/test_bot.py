@@ -187,3 +187,40 @@ async def test_two_accounts_ask_to_choose(t):
     await t.contact(MAIN)
     assert "Дўконни танланг" in await t.say(MAIN, "/start")
     assert a != b
+
+
+async def swap(t, shop, phone):
+    await t.press(OWNER, "oswap", shop)
+    await t.say(OWNER, phone)
+    return await t.press(OWNER, "oswap2", shop)
+
+
+async def test_change_main_admin(t):
+    shop = await open_shop(t)
+    await t.contact(MAIN)
+    await t.contact(HELPER)
+    out = await swap(t, shop, PHONES[HELPER])
+    assert "Янги бош админ" in out and "кира олмайсиз" in out
+    assert "рухсатингиз йўқ" in await t.press(MAIN, "sh", shop)
+    assert "Бош админ" in await t.press(HELPER, "sh", shop)
+    assert PHONES[HELPER] in await t.press(OWNER, "oshop", shop)
+    # Eski bosh admin qayta qo'shilsa, oddiy rol oladi; qaytarib almashtirsa ham bo'ladi.
+    await t.press(HELPER, "mnew", shop)
+    await t.say(HELPER, PHONES[MAIN])
+    await t.press(HELPER, "mrole", arg="cashier")
+    assert "рухсатингиз йўқ" in await t.press(MAIN, "ml", shop)
+    await swap(t, shop, PHONES[MAIN])
+    assert "Админлар" in await t.press(MAIN, "ml", shop)
+    assert "рухсатингиз йўқ" in await t.press(HELPER, "sh", shop)
+
+
+async def test_change_main_is_guarded(t):
+    a = await open_shop(t)
+    b = await open_shop(t, "Қанд", PHONES[CLIENT])
+    await t.contact(STRANGER)
+    for do in ("oswap", "oswap2"):
+        assert "эскирган" in await t.press(STRANGER, do, a)
+    await t.press(OWNER, "oswap", a)
+    await t.say(OWNER, PHONES[HELPER])
+    assert "эскирган" in await t.press(OWNER, "oswap2", b)
+    assert "шундоқ ҳам" in await swap(t, a, PHONES[MAIN])

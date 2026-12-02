@@ -1,5 +1,6 @@
 """Platforma egasi: do'konlar va obuna. Do'kon ichki hisobi bu yerda ko'rinmaydi."""
 from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
@@ -8,7 +9,7 @@ from sqlalchemy import func, select
 from ..access import TARIFFS, Denied, can_write
 from ..models import Member, Role, Shop, ShopPayment
 from ..money import InputError, fmt_som, norm_phone, parse_money
-from ..shops import audit, clean_name, open_shop, pay_subscription
+from ..shops import audit, change_main, clean_name, open_shop, pay_subscription, registered
 from .ui import PAGE, Cb, btn, esc, kb, page_row, show
 
 
@@ -17,6 +18,7 @@ class New(StatesGroup):
     phone = State()
     tariff = State()
     pay = State()
+    swap = State()
 
 
 async def panel(event, s, page: int = 0) -> None:
@@ -38,7 +40,7 @@ async def get_shop(s, shop_id: int) -> Shop:
 
 async def card(event, s, shop_id: int) -> None:
     x = await get_shop(s, shop_id)
-    phone = await s.scalar(select(Member.phone).where(Member.shop_id == x.id, Member.role == Role.main))
+    phone = await s.scalar(select(Member.phone).where(Member.shop_id == x.id, Member.role == Role.main, Member.active))
     paid = await s.scalar(select(func.coalesce(func.sum(ShopPayment.amount), 0))
                           .where(ShopPayment.shop_id == x.id))
     status = "Тўхтатилган" if not x.active else ("Ишлаяпти" if can_write(x) else "Муддати тугаган")
@@ -48,6 +50,7 @@ async def card(event, s, shop_id: int) -> None:
     ), kb(
         [btn("💳 Тўлов ёзиш", "opay", x.id), btn("📦 Тариф", "otar", x.id)],
         [btn("⏸ Тўхтатиш" if x.active else "▶️ Ёқиш", "oact", x.id, arg="0" if x.active else "1")],
+        [btn("👤 Бош админни алмаштириш", "oswap", x.id)],
         [btn("⬅️ Орқага", "own")],
     ))
 
@@ -148,5 +151,45 @@ def make() -> Router:
         await state.clear()
         await s.commit()
         await card(m, s, x.id)
+
+    # --- bosh adminni almashtirish ---
+    @r.callback_query(Cb.filter(F.do == "oswap"))
+    async def swap(c: CallbackQuery, callback_data: Cb, s, state: FSMContext):
+        await get_shop(s, callback_data.shop)
+        await state.set_state(New.swap)
+        await state.set_data({"shop": callback_data.shop})
+        await show(c, "Янги бош админнинг телефон рақамини ёзинг:",
+                   kb([btn("Бекор қилиш", "oshop", callback_data.shop)]))
+
+    @r.message(New.swap, F.text)
+    async def swap_phone(m: Message, s, state: FSMContext):
+        phone = norm_phone(m.text)
+        x = await get_shop(s, (await state.get_data())["shop"])
+        await state.update_data(phone=phone)
+        await m.answer(
+            f"<b>{esc(x.name)}</b> дўконининг бош админи {phone} бўлсинми? "
+            "Эски бош админ бу дўконга кира олмай қолади.",
+            reply_markup=kb([btn("Ҳа, алмаштирилсин", "oswap2", x.id)], [btn("Йўқ", "oshop", x.id)]))
+
+    @r.callback_query(New.swap, Cb.filter(F.do == "oswap2"))
+    async def swap_save(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        d = await state.get_data()
+        # Eski tasdiq tugmasi boshqa do'konga ta'sir qilmaydi.
+        if d["shop"] != callback_data.shop or "phone" not in d:
+            raise Denied("Бу тугма эскирган")
+        x = await get_shop(s, d["shop"])
+        old_phone = await change_main(s, user, x, d["phone"])
+        await state.clear()
+        await s.commit()
+        old = await registered(s, old_phone)
+        if old:
+            try:
+                await c.bot.send_message(
+                    old.telegram_id, f"🔔 {esc(x.name)}: бош админ алмаштирилди. Энди бу дўконга кира олмайсиз.")
+            except TelegramAPIError:
+                pass
+        me = await c.bot.me()
+        await show(c, f"✅ Янги бош админ: {d['phone']}\n\nУнга юборинг:\nhttps://t.me/{me.username}?start=shop",
+                   kb([btn("🏪 Дўкон", "oshop", x.id)]))
 
     return r

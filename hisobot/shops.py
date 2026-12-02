@@ -114,3 +114,25 @@ async def set_partner_phone(s: AsyncSession, user: User, p: Partner, phone: str)
         raise InputError("Бу рақам бошқа ҳамкорга ёзилган")
     audit(s, p.shop_id, user, f"{p.name} рақами: {p.phone or 'йўқ'} ўрнига {phone}")
     p.phone = phone
+
+
+async def change_main(s: AsyncSession, owner: User, shop: Shop, phone: str) -> str:
+    """Yangi bosh admin. Eskisining ruxsati yopiladi, uning raqami qaytariladi."""
+    await lock_shop(s, shop.id)
+    old = await s.scalar(select(Member).where(
+        Member.shop_id == shop.id, Member.role == Role.main, Member.active))
+    if old and old.phone == phone:
+        raise InputError("Бу рақам шундоқ ҳам бош админ")
+    new = await s.scalar(select(Member).where(Member.shop_id == shop.id, Member.phone == phone))
+    old_phone = ""
+    if old:
+        old_phone = old.phone
+        # Roli ham tushiriladi: keyin qayta qo'shilsa, yana bosh admin bo'lib qolmaydi.
+        old.active, old.role = False, Role.admin
+    if new:
+        new.active, new.role = True, Role.main
+    else:
+        s.add(Member(shop_id=shop.id, phone=phone, role=Role.main))
+    await s.flush()
+    audit(s, shop.id, owner, f"Бош админ алмашди: {old_phone or 'йўқ'} ўрнига {phone}")
+    return old_phone
