@@ -1,0 +1,152 @@
+"""Platforma egasi: do'konlar va obuna. Do'kon ichki hisobi bu yerda ko'rinmaydi."""
+from aiogram import F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy import func, select
+
+from ..access import TARIFFS, Denied, can_write
+from ..models import Member, Role, Shop, ShopPayment
+from ..money import InputError, fmt_som, norm_phone, parse_money
+from ..shops import audit, clean_name, open_shop, pay_subscription
+from .ui import PAGE, Cb, btn, esc, kb, page_row, show
+
+
+class New(StatesGroup):
+    name = State()
+    phone = State()
+    tariff = State()
+    pay = State()
+
+
+async def panel(event, s, page: int = 0) -> None:
+    total = await s.scalar(select(func.count(Shop.id)))
+    shops = list(await s.scalars(select(Shop).order_by(Shop.name).offset(page * PAGE).limit(PAGE)))
+    rows = [[btn(f"{'🟢' if can_write(x) else '🔴'} {x.name}", "oshop", x.id)] for x in shops]
+    await show(event, f"👑 <b>Платформа</b>\nДўконлар: {total}", kb(
+        *rows, page_row("olist", 0, page, total),
+        [btn("➕ Янги дўкон", "onew")], [btn("🏠 Бош саҳифа", "home")],
+    ))
+
+
+async def get_shop(s, shop_id: int) -> Shop:
+    shop = await s.get(Shop, shop_id)
+    if not shop:
+        raise Denied("Дўкон топилмади")
+    return shop
+
+
+async def card(event, s, shop_id: int) -> None:
+    x = await get_shop(s, shop_id)
+    phone = await s.scalar(select(Member.phone).where(Member.shop_id == x.id, Member.role == Role.main))
+    paid = await s.scalar(select(func.coalesce(func.sum(ShopPayment.amount), 0))
+                          .where(ShopPayment.shop_id == x.id))
+    status = "Тўхтатилган" if not x.active else ("Ишлаяпти" if can_write(x) else "Муддати тугаган")
+    await show(event, (
+        f"🏪 <b>{esc(x.name)}</b>\nБош админ: {phone}\nТариф: {TARIFFS[x.tariff].title}\n"
+        f"Муддат: {x.paid_until:%d.%m.%Y}\nҲолати: {status}\nЖами тўлаган: {fmt_som(int(paid))}"
+    ), kb(
+        [btn("💳 Тўлов ёзиш", "opay", x.id), btn("📦 Тариф", "otar", x.id)],
+        [btn("⏸ Тўхтатиш" if x.active else "▶️ Ёқиш", "oact", x.id, arg="0" if x.active else "1")],
+        [btn("⬅️ Орқага", "own")],
+    ))
+
+
+def tariff_rows(do: str, shop: int = 0):
+    return [[btn(t.title, do, shop, arg=k)] for k, t in TARIFFS.items()]
+
+
+async def only_owner(event, is_owner: bool) -> bool:
+    return is_owner
+
+
+def make() -> Router:
+    r = Router()
+    for o in (r.message, r.callback_query):
+        o.filter(only_owner)
+
+    @r.callback_query(Cb.filter(F.do.in_({"own", "olist"})))
+    async def listing(c: CallbackQuery, callback_data: Cb, s, state: FSMContext):
+        await state.clear()
+        await panel(c, s, callback_data.id)
+
+    @r.callback_query(Cb.filter(F.do == "oshop"))
+    async def one(c: CallbackQuery, callback_data: Cb, s, state: FSMContext):
+        await state.clear()
+        await card(c, s, callback_data.shop)
+
+    @r.callback_query(Cb.filter(F.do == "onew"))
+    async def new(c: CallbackQuery, state: FSMContext):
+        await state.set_state(New.name)
+        await show(c, "Дўкон номини ёзинг:", kb([btn("Бекор қилиш", "own")]))
+
+    @r.message(New.name, F.text)
+    async def name(m: Message, state: FSMContext):
+        await state.update_data(name=clean_name(m.text))
+        await state.set_state(New.phone)
+        await m.answer("Бош админнинг телефон рақамини ёзинг:")
+
+    @r.message(New.phone, F.text)
+    async def phone(m: Message, state: FSMContext):
+        await state.update_data(phone=norm_phone(m.text))
+        await state.set_state(New.tariff)
+        await m.answer("Тарифни танланг:", reply_markup=kb(*tariff_rows("onewt")))
+
+    @r.callback_query(New.tariff, Cb.filter(F.do == "onewt"))
+    async def create(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        d = await state.get_data()
+        # Tugma ikki marta bosilsa ham bitta do'kon ochiladi.
+        await state.clear()
+        shop = await open_shop(s, user, d["name"], d["phone"], callback_data.arg)
+        await s.commit()
+        me = await c.bot.me()
+        await show(c, (
+            f"✅ <b>{esc(shop.name)}</b> очилди. Синов муддати: {shop.paid_until:%d.%m.%Y} гача.\n\n"
+            f"Бош админга юборинг:\nhttps://t.me/{me.username}?start=shop"
+        ), kb([btn("🏪 Дўкон", "oshop", shop.id)], [btn("⬅️ Орқага", "own")]))
+
+    @r.callback_query(Cb.filter(F.do == "oact"))
+    async def toggle(c: CallbackQuery, callback_data: Cb, s, user):
+        x = await get_shop(s, callback_data.shop)
+        # Kerakli holat tugmada yozilgan: ikki marta bosilsa ham natija bir xil.
+        x.active = callback_data.arg == "1"
+        audit(s, x.id, user, "Дўкон ёқилди" if x.active else "Дўкон тўхтатилди")
+        await s.commit()
+        await card(c, s, x.id)
+
+    @r.callback_query(Cb.filter(F.do == "otar"))
+    async def tariff(c: CallbackQuery, callback_data: Cb):
+        await show(c, "Янги тарифни танланг:", kb(
+            *tariff_rows("otset", callback_data.shop), [btn("⬅️ Орқага", "oshop", callback_data.shop)]))
+
+    @r.callback_query(Cb.filter(F.do == "otset"))
+    async def set_tariff(c: CallbackQuery, callback_data: Cb, s, user):
+        x = await get_shop(s, callback_data.shop)
+        if callback_data.arg not in TARIFFS:
+            raise Denied("Бундай тариф йўқ")
+        x.tariff = callback_data.arg
+        audit(s, x.id, user, f"Тариф: {TARIFFS[x.tariff].title}")
+        await s.commit()
+        await card(c, s, x.id)
+
+    @r.callback_query(Cb.filter(F.do == "opay"))
+    async def pay(c: CallbackQuery, callback_data: Cb, s, state: FSMContext):
+        await get_shop(s, callback_data.shop)
+        await state.set_state(New.pay)
+        await state.update_data(shop=callback_data.shop)
+        await show(c, "Ой сони ва суммани ёзинг. Масалан: <b>1 ой 100000</b>",
+                   kb([btn("Бекор қилиш", "oshop", callback_data.shop)]))
+
+    @r.message(New.pay, F.text)
+    async def save_pay(m: Message, s, user, state: FSMContext):
+        parts = m.text.split(maxsplit=2)
+        if len(parts) != 3 or parts[1].lower() not in ("ой", "oy") or not parts[0].isdecimal():
+            raise InputError("Масалан: 1 ой 100000")
+        months, amount = int(parts[0][:4]), parse_money(parts[2])
+        x = await get_shop(s, (await state.get_data())["shop"])
+        await pay_subscription(s, user, x, months, amount)
+        await state.clear()
+        await s.commit()
+        await card(m, s, x.id)
+
+    return r
