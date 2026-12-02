@@ -68,7 +68,11 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
         me = await event.bot.me()
         status = f"{p.phone}, ҳали кирмаган. Ҳавола:\nhttps://t.me/{me.username}?start=p"
     await show(event, f"👤 <b>{esc(p.name)}</b>\n\n<b>{ledger.balance_for_shop(b)}</b>\n\n{status}",
-               kb([btn("⬅️ Орқага", "pl", shop.id)]))
+               kb(
+        *([[btn("➕ Кирим", "dnew", shop.id, p.id, "purchase"), btn("➕ Чиқим", "dnew", shop.id, p.id, "sale")],
+           [btn("💵 Тўлов", "dnew", shop.id, p.id, "pay"), btn("↩️ Қайтариш", "dnew", shop.id, p.id, "ret")]]
+          if can_write(shop) else []),
+        [btn("📄 Ҳужжатлар", "dl", shop.id, p.id)], [btn("⬅️ Орқага", "pl", shop.id)]))
 
 
 async def member_list(event, s, user, shop_id: int) -> None:

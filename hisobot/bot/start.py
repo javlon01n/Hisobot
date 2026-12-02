@@ -20,7 +20,7 @@ async def partner_panel(event, s, user, partner_id: int) -> None:
     await show(
         event,
         f"🏪 <b>{esc(shop.name)}</b>\n{esc(p.name)}\n\n<b>{ledger.balance_for_partner(b)}</b>",
-        kb([btn("🔄 Янгилаш", "cl", id=p.id)], [btn("🏠 Бош саҳифа", "home")]),
+        kb([btn("📄 Ҳужжатлар", "cdl", id=p.id)], [btn("🔄 Янгилаш", "cl", id=p.id)], [btn("🏠 Бош саҳифа", "home")]),
     )
 
 

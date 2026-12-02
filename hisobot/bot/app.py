@@ -9,7 +9,7 @@ from sqlalchemy import select
 from ..access import Denied
 from ..models import User
 from ..money import InputError
-from . import owner, shop, start
+from . import docs, owner, shop, start
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +52,10 @@ async def _tell(event, text: str) -> None:
         log.warning("Xato matni yuborilmadi")
 
 
+async def _stale(c: CallbackQuery) -> None:
+    await c.answer("Бу тугма эскирган. /start босинг.", show_alert=True)
+
+
 def build(sessions, owner_ids) -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     root = Router()
@@ -60,7 +64,10 @@ def build(sessions, owner_ids) -> Dispatcher:
     dp.callback_query.filter(F.message.chat.type == "private")
     for observer in (root.message, root.callback_query):
         observer.outer_middleware(Context(sessions, owner_ids))
-    root.include_routers(start.make(), owner.make(), shop.make())
+    root.include_routers(start.make(), owner.make(), shop.make(), docs.make())
+    last = Router()
+    last.callback_query.register(_stale)
+    root.include_router(last)
     dp.include_router(root)
     return dp
 
