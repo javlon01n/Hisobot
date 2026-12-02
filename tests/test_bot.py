@@ -1,0 +1,189 @@
+"""Bot haqiqiy Telegramsiz, boshidan oxirigacha tekshiriladi."""
+from datetime import datetime
+from itertools import count
+
+import pytest
+from aiogram import Bot
+from aiogram.client.session.base import BaseSession
+from aiogram.methods import AnswerCallbackQuery, EditMessageText, GetMe, SendMessage
+from aiogram.types import CallbackQuery, Chat, Contact, Message, Update, User as TgUser
+from sqlalchemy import select
+
+from hisobot.bot.app import build
+from hisobot.bot.ui import Cb
+from hisobot.db import connect, create_tables
+from hisobot.models import Member, Partner, Shop, User
+
+OWNER, MAIN, HELPER, CLIENT, STRANGER = 1, 2, 3, 4, 5
+PHONES = {MAIN: "+998900000002", HELPER: "+998900000003", CLIENT: "+998900000004",
+          STRANGER: "+998900000005"}
+ids = count(1)
+
+
+class Fake(BaseSession):
+    def __init__(self):
+        super().__init__()
+        self.sent = []
+
+    async def close(self):
+        pass
+
+    async def stream_content(self, *a, **k):
+        yield b""
+
+    async def make_request(self, bot, method, timeout=None):
+        if isinstance(method, GetMe):
+            return TgUser(id=42, is_bot=True, first_name="b", username="hisob_bot")
+        self.sent.append(method)
+        if isinstance(method, (SendMessage, EditMessageText)):
+            return msg(method.chat_id, method.text)
+        return True
+
+
+def msg(chat, text=None, chat_type="private", **k):
+    return Message(message_id=next(ids), date=datetime.now(), chat=Chat(id=chat, type=chat_type),
+                   from_user=TgUser(id=chat if chat > 0 else STRANGER, is_bot=False, first_name=f"u{chat}"),
+                   text=text, **k)
+
+
+class Client:
+    def __init__(self, dp, bot, sessions):
+        self.dp, self.bot, self.sessions = dp, bot, sessions
+
+    async def _feed(self, **k):
+        self.bot.session.sent.clear()
+        await self.dp.feed_update(self.bot, Update(update_id=next(ids), **k))
+        return "\n".join(
+            m.text for m in self.bot.session.sent
+            if isinstance(m, (SendMessage, EditMessageText, AnswerCallbackQuery)) and m.text)
+
+    async def say(self, who, text):
+        return await self._feed(message=msg(who, text))
+
+    async def press(self, who, do, shop=0, id=0, arg=""):
+        return await self._feed(callback_query=CallbackQuery(
+            id=str(next(ids)), chat_instance="1", message=msg(who, "x"),
+            from_user=TgUser(id=who, is_bot=False, first_name=f"u{who}"),
+            data=Cb(do=do, shop=shop, id=id, arg=arg).pack()))
+
+    async def contact(self, who, phone=None, owner=None):
+        return await self._feed(message=msg(who, contact=Contact(
+            phone_number=(phone or PHONES[who]).lstrip("+"), first_name="x", user_id=owner or who)))
+
+    async def scalar(self, q):
+        async with self.sessions() as s:
+            return await s.scalar(q)
+
+
+@pytest.fixture
+async def t(tmp_path):
+    engine, sessions = connect(f"sqlite+aiosqlite:///{tmp_path}/t.db")
+    await create_tables(engine)
+    bot = Bot("42:TEST", session=Fake())
+    yield Client(build(sessions, {OWNER}), bot, sessions)
+    await engine.dispose()
+
+
+async def open_shop(t, name="Гўшт", phone=PHONES[MAIN], tariff="medium"):
+    await t.press(OWNER, "onew")
+    await t.say(OWNER, name)
+    await t.say(OWNER, phone)
+    assert "очилди" in await t.press(OWNER, "onewt", arg=tariff)
+    return await t.scalar(select(Shop.id).where(Shop.name == name))
+
+
+async def add_partner(t, shop, phone=PHONES[CLIENT]):
+    await t.press(MAIN, "pnew", shop)
+    await t.say(MAIN, "Қассоб <Сардор>")
+    await t.say(MAIN, phone)
+    await t.press(MAIN, "pside", arg="-")
+    return await t.say(MAIN, "2 000 600")
+
+
+async def test_full_path(t):
+    shop = await open_shop(t)
+    assert "улашинг" in await t.say(MAIN, "/start shop")
+    assert "Бош админ" in await t.contact(MAIN)
+    out = await add_partner(t, shop)
+    assert "Мен қарздорман: 2 000 600 сўм" in out
+    assert "&lt;Сардор&gt;" in out
+    assert "Сизга қарзмиз: 2 000 600 сўм" in await t.contact(CLIENT)
+
+
+async def test_foreign_contact_is_refused(t):
+    await open_shop(t)
+    assert "Фақат ўз рақамингизни" in await t.contact(STRANGER, PHONES[MAIN], owner=MAIN)
+    assert await t.scalar(select(User.phone).where(User.telegram_id == STRANGER)) is None
+
+
+async def test_group_chat_is_ignored(t):
+    out = await t._feed(message=msg(-100, "/start", chat_type="supergroup"))
+    assert out == ""
+
+
+async def test_stranger_cannot_use_buttons(t):
+    shop = await open_shop(t)
+    await t.contact(MAIN)
+    await add_partner(t, shop)
+    await t.contact(STRANGER)
+    pid = await t.scalar(select(Partner.id))
+    for do, sh, i in (("sh", shop, 0), ("pl", shop, 0), ("p", shop, pid), ("ml", shop, 0),
+                      ("cl", 0, pid), ("pnew", shop, 0), ("mnew", shop, 0)):
+        assert "рухсатингиз йўқ" in await t.press(STRANGER, do, sh, i)
+    for do in ("own", "onew", "oshop", "oact", "opay"):
+        assert await t.press(STRANGER, do, shop) == ""
+
+
+async def test_admin_added_then_removed(t):
+    shop = await open_shop(t)
+    await t.contact(MAIN)
+    await t.press(MAIN, "mnew", shop)
+    await t.say(MAIN, PHONES[HELPER])
+    await t.press(MAIN, "mrole", arg="cashier")
+    assert "Кассир" in await t.contact(HELPER)
+    assert "рухсатингиз йўқ" in await t.press(HELPER, "pnew", shop)
+    assert "рухсатингиз йўқ" in await t.press(HELPER, "ml", shop)
+    mid = await t.scalar(select(Member.id).where(Member.phone == PHONES[HELPER]))
+    await t.press(MAIN, "mdel", shop, mid)
+    assert "рухсатингиз йўқ" in await t.press(HELPER, "sh", shop)
+
+
+async def test_small_tariff_has_one_admin(t):
+    shop = await open_shop(t, tariff="small")
+    await t.contact(MAIN)
+    await t.press(MAIN, "mnew", shop)
+    await t.say(MAIN, PHONES[HELPER])
+    assert "Тарифингизда 1" in await t.press(MAIN, "mrole", arg="admin")
+
+
+async def test_same_phone_twice_is_refused(t):
+    shop = await open_shop(t)
+    await t.contact(MAIN)
+    await add_partner(t, shop)
+    assert "бошқа ҳамкорга" in await add_partner(t, shop)
+
+
+async def test_owner_payment_and_stop(t):
+    shop = await open_shop(t)
+    before = await t.scalar(select(Shop.paid_until))
+    await t.press(OWNER, "opay", shop)
+    assert "Масалан" in await t.say(OWNER, "100000")
+    assert "100 000 сўм" in await t.say(OWNER, "1 ой 100000")
+    assert await t.scalar(select(Shop.paid_until)) > before
+    await t.press(OWNER, "oact", shop, arg="0")
+    await t.press(OWNER, "oact", shop, arg="0")
+    await t.contact(MAIN)
+    assert "Обуна муддати" in await t.press(MAIN, "pnew", shop)
+
+
+async def test_owner_does_not_see_shop_books(t):
+    shop = await open_shop(t)
+    assert "рухсатингиз йўқ" in await t.press(OWNER, "sh", shop)
+
+
+async def test_two_accounts_ask_to_choose(t):
+    a = await open_shop(t)
+    b = await open_shop(t, "Қанд")
+    await t.contact(MAIN)
+    assert "Дўконни танланг" in await t.say(MAIN, "/start")
+    assert a != b
