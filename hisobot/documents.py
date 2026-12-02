@@ -171,7 +171,3 @@ async def last_price(s: AsyncSession, partner: Partner, pid: int, kind: Kind) ->
         ).order_by(Line.id.desc()).limit(1))
 
 
-async def balances_around(s: AsyncSession, doc: Document, partner: Partner) -> tuple[int, int]:
-    """Hujjat yozilishidan oldingi va keyingi joriy qoldiq."""
-    after = await ledger.balance(s, partner)
-    return after - ledger.effect(doc), after

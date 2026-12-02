@@ -68,3 +68,13 @@ def balance_for_partner(b: int) -> str:
     if b == 0:
         return "Ҳисоб тенг"
     return f"{'Сиз қарздорсиз' if b > 0 else 'Сизга қарзмиз'}: {fmt_som(abs(b))}"
+
+
+async def around(s: AsyncSession, doc: Document) -> tuple[int, int]:
+    """Hujjat sanasi bo'yicha undan oldingi va keyingi qoldiq (PDF uchun)."""
+    same_day = await s.scalar(select(_sum).where(
+        Document.shop_id == doc.shop_id, Document.partner_id == doc.partner_id,
+        Document.cancelled_at.is_(None), Document.doc_date == doc.doc_date,
+        Document.id < doc.id))
+    before = await balance(s, doc.partner, before=doc.doc_date) + int(same_day)
+    return before, before + effect(doc)
