@@ -1,0 +1,67 @@
+import logging
+
+from aiogram import BaseMiddleware, Dispatcher, F, Router
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import CallbackQuery
+from sqlalchemy import select
+
+from ..access import Denied
+from ..models import User
+from ..money import InputError
+from . import owner, shop, start
+
+log = logging.getLogger(__name__)
+
+
+class Context(BaseMiddleware):
+    """Baza seansi va foydalanuvchini beradi, tushunarli xatolarni ko'rsatadi."""
+
+    def __init__(self, sessions, owner_ids):
+        self.sessions, self.owner_ids = sessions, owner_ids
+
+    async def __call__(self, handler, event, data):
+        tg = event.from_user
+        async with self.sessions() as s:
+            user = await s.scalar(select(User).where(User.telegram_id == tg.id))
+            if not user:
+                user = User(telegram_id=tg.id, name=tg.full_name[:200])
+                s.add(user)
+                await s.commit()
+            data.update(s=s, user=user, is_owner=tg.id in self.owner_ids)
+            try:
+                result = await handler(event, data)
+                await s.commit()
+                return result
+            except (Denied, InputError) as e:
+                await s.rollback()
+                await _tell(event, str(e))
+            except Exception:
+                await s.rollback()
+                log.exception("Xato")
+                await _tell(event, "Хатолик юз берди. Қайта уриниб кўринг.")
+
+
+async def _tell(event, text: str) -> None:
+    try:
+        if isinstance(event, CallbackQuery):
+            await event.answer(text[:200], show_alert=True)
+        else:
+            await event.answer(text)
+    except TelegramBadRequest:
+        log.warning("Xato matni yuborilmadi")
+
+
+def build(sessions, owner_ids) -> Dispatcher:
+    dp = Dispatcher(storage=MemoryStorage())
+    root = Router()
+    # Hisob guruhda ko'rinib qolmasligi uchun bot faqat shaxsiy chatda ishlaydi.
+    dp.message.filter(F.chat.type == "private")
+    dp.callback_query.filter(F.message.chat.type == "private")
+    for observer in (root.message, root.callback_query):
+        observer.outer_middleware(Context(sessions, owner_ids))
+    root.include_routers(start.make(), owner.make(), shop.make())
+    dp.include_router(root)
+    return dp
+
+
