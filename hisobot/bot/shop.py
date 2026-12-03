@@ -5,7 +5,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from .. import documents as D
-from .. import ledger, sides
+from .. import expenses, ledger, sides
 from .. import profit as P
 from .. import reports as R
 from ..access import ROLE_PERMS, Perm, in_grace, can_write, require_member, shop_partner
@@ -61,7 +61,11 @@ async def panel(event, s, user, shop_id: int, side: str = sides.CUSTOMER) -> Non
                 f"Сотув: <b>{fmt_money(t[Kind.sale])}</b>\nПул олдим: <b>{fmt_money(t[Kind.pay_in])}</b>")
             if book:
                 got = book.total(*R.period(code))
-                text += f"\n{'Соф фойда' if got.profit >= 0 else 'Зарар'}: <b>{fmt_money(abs(got.profit))}</b>"
+                spent = await expenses.total(s, shop.id, *R.period(code))
+                net = got.profit - spent
+                if spent:
+                    text += f"\nХаражат: <b>{fmt_money(spent)}</b>"
+                text += f"\n{'Соф фойда' if net >= 0 else 'Зарар'}: <b>{fmt_money(abs(net))}</b>"
                 if got.unknown:
                     text += f"\n⚠️ Таннархи номаълум сотув: {fmt_money(got.unknown)}"
         rows = sides.owing(await ledger.shop_balances(s, shop.id), await sides.sides(s, shop.id), side)
@@ -86,6 +90,7 @@ async def panel(event, s, user, shop_id: int, side: str = sides.CUSTOMER) -> Non
         [btn("📈 Харид ҳисоботи" if buy else "📈 Сотув ҳисоботи", "rep", shop.id, 2 if buy else 1, "month")]
         if Perm.reports in perms else [],
         [btn("💹 Соф фойда", "prof", shop.id, arg="month")] if Perm.reports in perms and not buy else [],
+        [btn("💸 Харажатлар", "exp", shop.id)] if Perm.reports in perms and not buy else [],
         [btn("🧺 Партиялар", "lots", shop.id)] if Perm.reports in perms else [],
         [btn("📦 Товарлар: қолдиқ ва таннарх", "stock", shop.id)] if Perm.reports in perms and not buy else [],
         *([[btn("🏠 Сотув, бош саҳифа", "sh", shop.id)]] if buy else [

@@ -188,7 +188,7 @@ def _cols(v: int) -> tuple[str, str]:
     return (fmt_money(v) if v > 0 else "", fmt_money(-v) if v < 0 else "")
 
 
-def profit(shop: Shop, start, end, rows, total) -> bytes:
+def profit(shop: Shop, start, end, rows, total, spent=()) -> bytes:
     """Davrdagi sof foyda, tovarlar bo'yicha."""
     p = Page(shop)
     p.text("B", 15, "Соф фойда ҳисоботи", "C")
@@ -203,7 +203,11 @@ def profit(shop: Shop, start, end, rows, total) -> bytes:
                  fmt_money(total.profit)], BOLD))
     if total.unknown:
         out.append(([("Таннархи номаълум сотув", 2), fmt_money(total.unknown), "", ""], None))
+    for name, v in spent:
+        out.append(([(f"Харажат: {name}", 4), "−" + fmt_money(v)], None))
+    net = total.profit - sum(v for _, v in spent)
+    out.append(([("Соф фойда" if net >= 0 else "Соф зарар", 4), fmt_money(abs(net))], BOLD))
     p.grid((40, 24, 30, 30, 30), ("LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"), out)
     p.ln(3)
-    p.text("", 9, "Ижара, иш ҳақи каби харажатлар айрилмаган. Таннархи номаълум сотув фойдага қўшилмаган.")
+    p.text("", 9, "Таннархи номаълум сотув фойдага қўшилмаган.")
     return p.done()

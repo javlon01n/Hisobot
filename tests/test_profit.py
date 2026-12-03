@@ -36,7 +36,7 @@ async def test_lot_cost_and_profit(t):
     await deal(t, shop, "sale", "Али", "Гўшт 5 кг 120 000")
     assert await gain(t, shop) == (600_000, 400_000, 200_000, 0)
     doc = await t.scalar(select(Document.id).where(Document.kind == Kind.sale))
-    assert "Соф фойда: <b>200 000 сўм" in await t.press(MAIN, "d", shop, doc)
+    assert "Фойда: <b>200 000 сўм" in await t.press(MAIN, "d", shop, doc)
     assert "Соф фойда: <b>200 000" in await t.press(MAIN, "sh", shop)
     out = await t.press(MAIN, "prof", shop, arg="day")
     assert "600 000 сўм − 400 000 сўм" in out and "200 000" in out
@@ -145,7 +145,7 @@ async def test_whole_sheep_sold_by_kg(t):
     new = await t.scalar(select(Document.id).order_by(Document.id.desc()))
     assert "эскироқ партияси ҳали очиқ" in await t.press(MAIN, "lot", shop, new, str(sheep))
     assert "Партия тугадими" in await t.press(MAIN, "lclose", shop, doc, str(sheep))
-    assert "Соф фойда: <b>500 000" in await t.press(MAIN, "lclose2", shop, doc, str(sheep))
+    assert "Фойда: <b>500 000" in await t.press(MAIN, "lclose2", shop, doc, str(sheep))
     await deal(t, shop, "sale", "Али", "Қўй гўшти 10 кг 100.000")
     a, b = await lots(t, shop)
     assert (a.sold, b.sold) == (650_000_000, 100_000_000) and not a.open and b.open

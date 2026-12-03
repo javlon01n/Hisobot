@@ -182,6 +182,25 @@ class Act(Base):
     end: Mapped[date]
 
 
+class Expense(Base):
+    """Do'kon xarajati. Hamkorga bog'liq emas, o'chirilmaydi, faqat bekor qilinadi."""
+    __tablename__ = "expenses"
+    __table_args__ = (UniqueConstraint("shop_id", "number"), CheckConstraint("total > 0"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), index=True)
+    number: Mapped[str] = mapped_column(String(20))
+    day: Mapped[date] = mapped_column(index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    total: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(String(300))
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    cancelled_at: Mapped[datetime | None]
+    cancelled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    request_key: Mapped[str] = mapped_column(String(40), unique=True)
+    author: Mapped[User] = relationship(lazy="selectin", foreign_keys=[author_id])
+
+
 class ReturnSource(Base):
     """Qaytarish hujjatining n-qatori qaysi savdodan."""
     __tablename__ = "return_sources"

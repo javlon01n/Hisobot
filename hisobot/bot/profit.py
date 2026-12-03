@@ -8,7 +8,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from .. import documents as D
-from .. import pdf, xlsx
+from .. import expenses, pdf, xlsx
 from .. import profit as P
 from .. import reports as R
 from ..access import Perm, require_member
@@ -16,7 +16,6 @@ from ..money import fmt_qty, fmt_som, parse_money
 from .stats import PICK, pick_dates, send_pdf
 from .ui import PAGE, Cb, btn, esc, kb, page_row, show
 
-NOTE = "Ижара, иш ҳақи каби харажатлар айрилмаган."
 SHOWN = 12
 LOTS = 5
 
@@ -27,10 +26,19 @@ class Cost(StatesGroup):
 
 def total_text(t: P.Total) -> str:
     out = (f"Сотув: <b>{fmt_som(t.revenue)}</b>\nТаннарх: <b>{fmt_som(t.cost)}</b>\n"
-           f"{'💹 Соф фойда' if t.profit >= 0 else '🔻 Зарар'}: <b>{fmt_som(abs(t.profit))}</b>")
+           f"{'💹 Фойда' if t.profit >= 0 else '🔻 Зарар'}: <b>{fmt_som(abs(t.profit))}</b>")
     if t.unknown:
         out += f"\n\n⚠️ Таннархи номаълум сотув: <b>{fmt_som(t.unknown)}</b>\nУ фойдага қўшилмаган."
     return out
+
+
+def net_text(gain: int, spent: list[tuple[str, int]]) -> str:
+    """Savdo foydasidan xarajatlar ayrilgani."""
+    total = sum(v for _, v in spent)
+    out = "\n".join(f"▫️ {esc(k)}: {fmt_som(v)}" for k, v in spent)
+    net = gain - total
+    return (f"💸 Харажатлар: <b>{fmt_som(total)}</b>\n{out}".strip()
+            + f"\n\n{'💰 Соф фойда' if net >= 0 else '🔻 Соф зарар'}: <b>{fmt_som(abs(net))}</b>")
 
 
 def doc_profit(b: P.Book, doc) -> str:
@@ -48,7 +56,8 @@ async def screen(event, s, user, shop_id: int, code: str) -> None:
     b = await P.book(s, shop.id)
     rows = b.by_product(start, end)
     out = [f"💹 <b>Соф фойда</b>\n{esc(shop.name)}\n{start:%d.%m.%Y} – {end:%d.%m.%Y}",
-           total_text(b.total(start, end)) + f"\n\n<i>{NOTE}</i>"]
+           total_text(b.total(start, end)) + "\n\n"
+           + net_text(b.total(start, end).profit, await expenses.by_kind(s, shop.id, start, end))]
     for p, t in rows[:SHOWN]:
         money = (f"таннархи номаълум, сотув {fmt_som(t.unknown)}" if t.unknown and not t.revenue else
                  f"{fmt_som(t.revenue)} − {fmt_som(t.cost)}\n"
@@ -62,6 +71,7 @@ async def screen(event, s, user, shop_id: int, code: str) -> None:
         [btn("Ўтган ой", "prof", shop.id, arg="prev"), btn("Йил бошидан", "prof", shop.id, arg="year")],
         [btn("📅 Санани танлаш", "prof", shop.id, arg="own")],
         [btn("📥 PDF", "profp", shop.id, arg=code), btn("📗 Excel", "profx", shop.id, arg=code)],
+        [btn("💸 Харажатлар", "exp", shop.id)],
         [btn("🧺 Партиялар", "lots", shop.id)],
         [btn("📦 Товарлар: қолдиқ ва таннарх", "stock", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
@@ -98,7 +108,7 @@ def lot_text(b: P.Book, x: P.Lot) -> str:
     out = [f"📦 <b>{esc(lot_name(b, x))}</b>", f"{x.day:%d.%m.%Y}, {'🟢 очиқ' if x.open else '✅ тугаган'}",
            f"Олинди: <b>{fmt_som(x.cost)}</b>", f"Сотилди: <b>{fmt_som(x.sold)}</b>"]
     if x.profit >= 0:
-        out.append(f"💹 {'Ҳозирча фойда' if x.open else 'Соф фойда'}: <b>{fmt_som(x.profit)}</b>")
+        out.append(f"💹 {'Ҳозирча фойда' if x.open else 'Фойда'}: <b>{fmt_som(x.profit)}</b>")
     elif x.open:
         out.append(f"⏳ Пулини қоплашга яна: <b>{fmt_som(-x.profit)}</b>")
     else:
@@ -177,7 +187,8 @@ def make() -> Router:
         start, end = R.period(callback_data.arg)
         b = await P.book(s, shop.id)
         make_, ext = (pdf.profit, "pdf") if callback_data.do == "profp" else (xlsx.profit, "xlsx")
-        data = await asyncio.to_thread(make_, shop, start, end, b.by_product(start, end), b.total(start, end))
+        data = await asyncio.to_thread(make_, shop, start, end, b.by_product(start, end), b.total(start, end),
+                                       await expenses.by_kind(s, shop.id, start, end))
         await send_pdf(c, data, f"foyda-{start:%Y%m%d}-{end:%Y%m%d}.{ext}")
 
     @r.callback_query(Cb.filter(F.do == "lots"))

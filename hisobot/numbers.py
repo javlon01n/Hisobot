@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import today
-from .models import Act, Document, Kind, Partner
+from .models import Act, Document, Expense, Kind, Partner
 
 PREFIX = {Kind.sale: "SOT", Kind.purchase: "KIR", Kind.pay_in: "TOL", Kind.pay_out: "TOL",
           Kind.return_in: "QAY", Kind.return_out: "QAY",
@@ -24,6 +24,10 @@ async def _next(s: AsyncSession, table, shop_id: int, prefix: str, year: int) ->
 
 async def document(s: AsyncSession, shop_id: int, kind: Kind, year: int) -> str:
     return await _next(s, Document, shop_id, PREFIX[kind], year)
+
+
+async def expense(s: AsyncSession, shop_id: int, year: int) -> str:
+    return await _next(s, Expense, shop_id, "XAR", year)
 
 
 async def act(s: AsyncSession, partner: Partner, start: date, end: date) -> str:
