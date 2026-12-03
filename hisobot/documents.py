@@ -6,6 +6,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import returns
 from .access import Denied, can_cancel
 from .config import local, now, today
 from .models import Document, DocumentEdit, Kind, Line, Member, Partner, Product, Shop, User
@@ -46,6 +47,7 @@ class Item:
     qty: int
     price: int
     total: int
+    src: int = 0  # qaytarishda: qaysi savdodan
 
     @classmethod
     def by_price(cls, p: Product, qty: int, price: int) -> "Item":
@@ -120,6 +122,7 @@ async def create(
             raise Denied("Ҳужжат топилмади")
         return old, False
     off, total = await _check(s, shop.id, kind, items, amount, discount)
+    await returns.check(s, partner, kind, items)
     prefix = PREFIX[kind]
     n = await s.scalar(select(func.count()).where(
         Document.shop_id == shop.id, Document.number.like(f"{prefix}-%")))
@@ -132,6 +135,7 @@ async def create(
     doc.partner, doc.author = partner, user
     s.add(doc)
     await s.flush()
+    await returns.save(s, doc, items)
     await s.refresh(doc, ["seq", "edited_at"])
     audit(s, shop.id, user, f"№{doc.seq} {SHOP_NAMES[kind]}: {partner.name}, {fmt_som(total)}")
     return doc, True
@@ -165,6 +169,8 @@ async def update(
     if fingerprint(doc) != seen:
         raise InputError("Ҳужжат бу орада ўзгарган. Уни қайта очинг.")
     off, total = await _check(s, shop.id, Kind(doc.kind), items, amount, discount)
+    await returns.check(s, doc.partner, Kind(doc.kind), items, doc.id)
+    await returns.guard(s, doc, items)
     old_total = doc.total
     audit(s, shop.id, user, f"№{doc.seq} таҳрирланди: {fmt_som(old_total)} ўрнига {fmt_som(total)}. "
           f"Эски сана {doc.doc_date:%d.%m.%Y}, чегирма {fmt_som(doc.discount)}")
@@ -180,6 +186,7 @@ async def update(
     await s.refresh(doc, ["lines"])
     doc.lines.extend(_lines(items))
     doc.discount, doc.total, doc.note, doc.doc_date = off, total, note, day
+    await returns.save(s, doc, items)
     await s.merge(DocumentEdit(document_id=doc.id, at=now()))
     await s.flush()
     await s.refresh(doc, ["edited_at"])
@@ -187,9 +194,11 @@ async def update(
 
 
 async def cancel(s: AsyncSession, user: User, member: Member, doc: Document) -> None:
+    await lock_shop(s, doc.shop_id)
     await s.refresh(doc, with_for_update=True)
     if not can_cancel(member, user, doc):
         raise Denied("Бу ҳужжатни бекор қила олмайсиз")
+    await returns.guard(s, doc)
     doc.cancelled_at, doc.cancelled_by = now(), user.id
     audit(s, doc.shop_id, user, f"№{doc.seq} бекор қилинди, {fmt_som(doc.total)}")
 

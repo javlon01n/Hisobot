@@ -108,6 +108,7 @@ async def test_payment_and_cancel(t):
 async def test_return(t):
     shop, pid = await ready(t)
     await t.press(MAIN, "dnew", shop, pid, "return_out")
+    await t.press(MAIN, "dfree")
     await new_product(t, "Қанд", "қоп")
     await t.say(MAIN, "2")
     await t.say(MAIN, "300")

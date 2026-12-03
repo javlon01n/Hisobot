@@ -40,7 +40,7 @@ class Add(StatesGroup):
 
 
 CARD = {"pay": "💵 Пул олдим / бердим", "spay": "💵 Пул бердим / олдим",
-        "ret": "↩️ Товар қайтариш", "sret": "↩️ Товар қайтариш"}
+        "ret": "↩️ У товар қайтарди", "sret": "↩️ Мен товар қайтардим"}
 
 
 def mark(b: int) -> str:
@@ -140,7 +140,7 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
         invite = [share("📨 Ҳамкорга ҳавола юбориш", me.username, "p", f"{shop.name}: ҳисобингизни шу ботда кўринг")]
     side = await sides.side_of(s, p)
     section = "" if side == sides.BOTH else side
-    todo = ACTIONS.get(section) or ("sale", "purchase", "pay", "ret")
+    todo = ACTIONS.get(section) or ("sale", "purchase", "pay", "ret", "sret")
     text = f"👤 <b>{esc(p.name)}</b>\n🏷 {sides.NAMES[side]}\n{status}\n\n{amount(ledger.balance_for_shop(b))}"
     if b:
         text += f"\n<i>{words(b)}</i>"

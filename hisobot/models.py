@@ -173,6 +173,14 @@ Document.seq = column_property(
     expire_on_flush=False)
 
 
+class ReturnSource(Base):
+    """Qaytarish hujjatining n-qatori qaysi savdodan."""
+    __tablename__ = "return_sources"
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), primary_key=True)
+    n: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
+
+
 class DocumentEdit(Base):
     """Hujjat oxirgi marta qachon tahrirlangani."""
     __tablename__ = "document_edits"

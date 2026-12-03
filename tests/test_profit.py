@@ -88,10 +88,12 @@ async def test_return_and_discount(t):
     await t.press(MAIN, "dsave")
     assert await gain(t, shop) == (360_000, 320_000, 40_000, 0)
     pid = await t.scalar(select(Partner.id).where(Partner.name == "Али"))
+    doc = await t.scalar(select(Document.id).where(Document.kind == Kind.sale))
     await t.press(MAIN, "dnew", shop, pid, "return_in")
-    await t.say(MAIN, "Гўшт 1 кг 100 000")
+    await t.press(MAIN, "dret", shop, doc, str(await prod(t, "Гўшт")))
+    assert "90 000 сўм" in await t.say(MAIN, "1")  # chegirmali, haqiqiy narxi
     await t.press(MAIN, "dsave")
-    assert await gain(t, shop) == (260_000, 240_000, 20_000, 0)
+    assert await gain(t, shop) == (270_000, 240_000, 30_000, 0)
     assert "Қолдиқ: <b>7 кг" in await t.press(MAIN, "stock", shop)
 
 

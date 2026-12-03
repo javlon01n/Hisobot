@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .access import Denied
 from .config import local
 from .documents import product
-from .models import Document, Kind, Line, LotClose, Product, ProductCost, Shop, User
+from .models import Document, Kind, Line, LotClose, Product, ProductCost, ReturnSource, Shop, User
 from .money import fmt_som
 from .shops import audit, lock_shop
 
@@ -97,6 +97,8 @@ class Book:
     lots: list[Lot] = field(default_factory=list)
     sold: list[Sold] = field(default_factory=list)
     waiting: list[Sold] = field(default_factory=list)  # partiyasi hali yozilmagan sotuvlar
+    # Sotuv qaysi partiyalardan ketgani: (hujjat, tovar) -> [partiya, yozuv, qaytarilmagan miqdor]
+    taken: dict[tuple[int, int], list[list]] = field(default_factory=dict)
 
     def root(self, pid: int) -> int:
         return self.sources.get(pid, pid)
@@ -145,6 +147,7 @@ class Book:
             lot.left_cost -= x.cost
             lot.note(x.product_id, x.qty, x.revenue)
             self.sold.append(x)
+            self.taken.setdefault((x.doc_id, x.product_id), []).append([lot, x, x.qty])
             return
         q = min(x.qty, lot.left_qty) if lot.left_qty > 0 else x.qty
         part = Sold(x.doc_id, x.day, x.product_id, q, x.revenue * q // x.qty, lot.share(q))
@@ -152,6 +155,7 @@ class Book:
         lot.left_qty -= q
         lot.note(x.product_id, q, part.revenue)
         self.sold.append(part)
+        self.taken.setdefault((x.doc_id, x.product_id), []).append([lot, part, q])
         if x.qty > q:  # partiya tugadi, qolgani keyingisidan
             self.sale(Sold(x.doc_id, x.day, x.product_id, x.qty - q, x.revenue - part.revenue, None))
 
@@ -162,26 +166,52 @@ class Book:
         for x in mine:  # xariddan oldin yozilgan sotuvlar
             self.sale(x)
 
-    def customer_return(self, x: Sold) -> None:
-        """Mijoz qaytardi: `x` da miqdor va summa musbat keladi, sotuvga teskari yoziladi."""
-        cost = None
-        lots = self.lots_of(x.product_id) or self.lots_of(x.product_id, False)[-1:]
-        if x.product_id in self.manual:
-            cost = (self.manual[x.product_id] * x.qty * 2 + 1000) // 2000
-        elif lots:
-            lot, cost = lots[0], 0
-            if not lot.closed:
-                if lot.unit == self.products[x.product_id].unit:
-                    cost = lot.cost * x.qty // lot.qty
-                    lot.left_qty += x.qty
-                else:
-                    cost = min(x.revenue, lot.cost - lot.left_cost)
-                lot.left_cost += cost
-            lot.note(x.product_id, -x.qty, -x.revenue)
-        self.sold.append(Sold(x.doc_id, x.day, x.product_id, -x.qty, -x.revenue, None if cost is None else -cost))
+    def _back(self, lot: Lot, part: Sold | None, pid: int, qty: int, revenue: int) -> int:
+        """Tovar partiyaga qaytdi. Tannarxdan qaytgan qismini beradi."""
+        cost = 0
+        if not lot.closed:
+            if lot.unit == self.products[pid].unit:
+                cost = part.cost * qty // part.qty if part else lot.cost * qty // lot.qty
+                lot.left_qty += qty
+            else:  # avval yozilgan foyda kamayadi, yetmasa partiya puli yana qoplanmagan bo'ladi
+                gained = lot.sold - (lot.cost - lot.left_cost)
+                cost = min(max(revenue - max(gained, 0), 0), lot.cost - lot.left_cost)
+            lot.left_cost += cost
+        lot.note(pid, -qty, -revenue)
+        return cost
 
-    def supplier_return(self, pid: int, qty: int, value: int) -> None:
-        for lot in reversed(self.lots_of(pid)):
+    def customer_return(self, x: Sold, src: int = 0) -> None:
+        """Mijoz qaytardi: `x` da miqdor va summa musbat keladi, sotuvga teskari yoziladi."""
+        pid, qty, revenue = x.product_id, x.qty, x.revenue
+
+        def write(q: int, value: int, cost: int | None) -> None:
+            self.sold.append(Sold(x.doc_id, x.day, pid, -q, -value, None if cost is None else -cost))
+
+        if pid in self.manual:
+            write(qty, revenue, (self.manual[pid] * qty * 2 + 1000) // 2000)
+            return
+        for row in reversed(self.taken.get((src, pid), [])):
+            lot, part, left = row
+            q = min(qty, left)
+            if q:
+                value = revenue * q // qty
+                row[2] -= q
+                write(q, value, self._back(lot, part, pid, q, value))
+                qty, revenue = qty - q, revenue - value
+        for w in self.waiting:  # partiyasi yo'q sotuv qaytdi: kutayotgan sotuv kamayadi
+            if qty and (w.doc_id, w.product_id) == (src, pid):
+                q = min(qty, w.qty)
+                value = min(revenue * q // qty, w.revenue)
+                w.qty, w.revenue = w.qty - q, w.revenue - value
+                qty, revenue = qty - q, revenue - value
+        self.waiting = [w for w in self.waiting if w.qty]
+        if qty:
+            lots = self.lots_of(pid) or self.lots_of(pid, False)[-1:]
+            write(qty, revenue, self._back(lots[0], None, pid, qty, revenue) if lots else None)
+
+    def supplier_return(self, pid: int, qty: int, value: int, src: int = 0) -> None:
+        exact = [x for x in self.lots if (x.doc_id, x.product_id) == (src, pid)]
+        for lot in exact or reversed(self.lots_of(pid)):
             q = min(qty, max(lot.left_qty, 0))
             v = min(value, lot.left_cost)
             lot.qty, lot.left_qty = lot.qty - q, lot.left_qty - q
@@ -213,10 +243,13 @@ async def book(s: AsyncSession, shop_id: int) -> Book:
     subs: dict[int, int] = {}
     for doc, *_, total in rows:
         subs[doc] = subs.get(doc, 0) + total
-    events, run, lots = [], {}, {}
+    links = {(r.document_id, r.n): r.source_id for r in await s.scalars(
+        select(ReturnSource).join(Document, Document.id == ReturnSource.document_id).where(Document.shop_id == shop_id))}
+    events, run, lots, index = [], {}, {}, {}
     for doc, kind, day, at, doc_total, pid, qty, total in rows:
         # Chegirma qatorlarga bo'linadi, tiyinigacha yo'qolmaydi.
-        before = run.get(doc, 0)
+        before, n = run.get(doc, 0), index.get(doc, 0)
+        index[doc], src = n + 1, links.get((doc, n), 0)
         run[doc] = before + total
         net = run[doc] * doc_total // subs[doc] - before * doc_total // subs[doc]
         if Kind(kind) == Kind.purchase:
@@ -230,9 +263,9 @@ async def book(s: AsyncSession, shop_id: int) -> Book:
         elif Kind(kind) == Kind.sale:
             events.append((day, at, b.sale, (Sold(doc, day, pid, qty, net, None),)))
         elif Kind(kind) == Kind.return_in:
-            events.append((day, at, b.customer_return, (Sold(doc, day, pid, qty, net, None),)))
+            events.append((day, at, b.customer_return, (Sold(doc, day, pid, qty, net, None), src)))
         else:
-            events.append((day, at, b.supplier_return, (pid, qty, net)))
+            events.append((day, at, b.supplier_return, (pid, qty, net, src)))
     for c in closes:
         day = local(c.at).date()
         events.append((day, c.at, b.close, (c.document_id, c.product_id, day)))
