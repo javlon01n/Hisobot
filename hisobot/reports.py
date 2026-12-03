@@ -28,6 +28,8 @@ def period(code: str) -> tuple[date, date]:
     first = t.replace(day=1)
     if code == "day":
         return t, t
+    if code == "week":
+        return t - timedelta(days=6), t
     if code == "month":
         return first, t
     if code == "prev":
@@ -80,3 +82,13 @@ async def top_products(s: AsyncSession, shop_id: int, kind: Kind, start: date, e
                 Document.cancelled_at.is_(None), Document.doc_date.between(start, end))
          .group_by(Line.product_id, Line.name, Line.unit).order_by(total.desc()).limit(n))
     return [(name, unit, int(qty), int(sum_)) for name, unit, qty, sum_ in (await s.execute(q)).all()]
+
+
+async def top_partners(s: AsyncSession, shop_id: int, kind: Kind, start: date, end: date, n: int = 5):
+    """Summa bo'yicha eng katta hamkorlar: (nomi, summa)."""
+    total = func.sum(Document.total)
+    q = (select(Partner.name, total).join(Document, Document.partner_id == Partner.id)
+         .where(Document.shop_id == shop_id, Document.kind == kind,
+                Document.cancelled_at.is_(None), Document.doc_date.between(start, end))
+         .group_by(Partner.id, Partner.name).order_by(total.desc()).limit(n))
+    return [(name, int(v)) for name, v in (await s.execute(q)).all()]

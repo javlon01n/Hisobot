@@ -62,15 +62,20 @@ async def report(event, s, user, shop_id: int, code: str) -> None:
     t = await R.turnover(s, shop.id, start, end)
     out = [f"📈 <b>{esc(shop.name)}</b>\n{start:%d.%m.%Y} – {end:%d.%m.%Y}",
            "\n\n".join(f"{D.SHOP_NAMES[k]}:\n<b>{fmt_som(v)}</b>" for k, v in t.items())]
-    for kind, title in ((Kind.purchase, "Энг кўп олинган"), (Kind.sale, "Энг кўп сотилган")):
+    for kind, title in ((Kind.sale, "Нима сотилди"), (Kind.purchase, "Нима олинди")):
         top = await R.top_products(s, shop.id, kind, start, end)
         if top:
             out.append(f"<b>{title}:</b>\n" + "\n".join(
                 f"{esc(n)}, {fmt_qty(q, u)}\n<b>{fmt_money(v)} сўм</b>" for n, u, q, v in top))
+    for kind, title in ((Kind.sale, "Кимга сотилди"), (Kind.purchase, "Кимдан олинди")):
+        top = await R.top_partners(s, shop.id, kind, start, end)
+        if top:
+            out.append(f"<b>{title}:</b>\n" + "\n".join(f"{esc(n)}\n<b>{fmt_som(v)}</b>" for n, v in top))
     await show(event, "\n\n".join(out), kb(
+        [btn("7 кун", "rep", shop.id, arg="week")],
         [btn("Бугун", "rep", shop.id, arg="day"), btn("Бу ой", "rep", shop.id, arg="month")],
         [btn("Ўтган ой", "rep", shop.id, arg="prev"), btn("Йил бошидан", "rep", shop.id, arg="year")],
-        [btn("💰 Қарздорлар", "debt", shop.id)], [btn("⬅️ Орқага", "sh", shop.id)]))
+        [btn("💰 Қарздорлар", "debt", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
 
 async def debts(event, s, user, shop_id: int) -> None:
