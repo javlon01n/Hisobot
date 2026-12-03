@@ -5,7 +5,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from .. import documents as D
-from .. import expenses, ledger, sides
+from .. import ledger, paid, sides
 from .. import profit as P
 from .. import reports as R
 from ..access import ROLE_PERMS, Perm, in_grace, can_write, require_member, shop_partner
@@ -60,14 +60,14 @@ async def panel(event, s, user, shop_id: int, side: str = sides.CUSTOMER) -> Non
                 f"Харид: <b>{fmt_money(t[Kind.purchase])}</b>\nПул бердим: <b>{fmt_money(t[Kind.pay_out])}</b>" if buy else
                 f"Сотув: <b>{fmt_money(t[Kind.sale])}</b>\nПул олдим: <b>{fmt_money(t[Kind.pay_in])}</b>")
             if book:
-                got = book.total(*R.period(code))
-                spent = await expenses.total(s, shop.id, *R.period(code))
-                net = got.profit - spent
-                if spent:
-                    text += f"\nХаражат: <b>{fmt_money(spent)}</b>"
-                text += f"\n{'Соф фойда' if net >= 0 else 'Зарар'}: <b>{fmt_money(abs(net))}</b>"
-                if got.unknown:
-                    text += f"\n⚠️ Таннархи номаълум сотув: {fmt_money(got.unknown)}"
+                got = await paid.summary(s, shop.id, *R.period(code), book)
+                if got.spent:
+                    text += f"\nХаражат: <b>{fmt_money(got.spent_total)}</b>"
+                text += f"\n{'Соф фойда' if got.net >= 0 else 'Зарар'}: <b>{fmt_money(abs(got.net))}</b>"
+                if got.gain_debt > 0:
+                    text += f"\n⏳ Фойданинг қарздаги қисми: <b>{fmt_money(got.gain_debt)}</b>"
+                if got.known.unknown:
+                    text += f"\n⚠️ Таннархи номаълум сотув: {fmt_money(got.known.unknown)}"
         rows = sides.owing(await ledger.shop_balances(s, shop.id), await sides.sides(s, shop.id), side)
         for title, sign in (("🟢 Менга қарздор", 1), ("🔴 Мен қарздорман", -1))[::-1 if buy else 1]:
             total = sum(b * sign for _, b in rows if b * sign > 0)

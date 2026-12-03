@@ -8,11 +8,12 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from .. import documents as D
-from .. import expenses, pdf, xlsx
+from .. import pdf, xlsx
 from .. import profit as P
 from .. import reports as R
 from ..access import Perm, require_member
 from ..money import fmt_qty, fmt_som, parse_money
+from ..paid import Summary, summary
 from .stats import PICK, pick_dates, send_pdf
 from .ui import PAGE, Cb, btn, esc, kb, page_row, show
 
@@ -32,13 +33,29 @@ def total_text(t: P.Total) -> str:
     return out
 
 
-def net_text(gain: int, spent: list[tuple[str, int]]) -> str:
-    """Savdo foydasidan xarajatlar ayrilgani."""
-    total = sum(v for _, v in spent)
-    out = "\n".join(f"▫️ {esc(k)}: {fmt_som(v)}" for k, v in spent)
-    net = gain - total
-    return (f"💸 Харажатлар: <b>{fmt_som(total)}</b>\n{out}".strip()
-            + f"\n\n{'💰 Соф фойда' if net >= 0 else '🔻 Соф зарар'}: <b>{fmt_som(abs(net))}</b>")
+def loss(v: int) -> str:
+    """Manfiy summa «−» bilan."""
+    return f"{'−' if v < 0 else ''}{fmt_som(abs(v))}"
+
+
+def summary_text(x: Summary) -> str:
+    out = [f"🛒 <b>Сотув</b>\nЖами: <b>{fmt_som(x.sales)}</b>\n✅ Олинган пул: <b>{loss(x.got)}</b>\n"
+           f"⏳ Қарзда: <b>{loss(x.debt)}</b>"]
+    if x.ready:
+        out.append(f"📦 Таннарх: <b>{fmt_som(x.known.cost)}</b>")
+        out.append(f"💹 <b>Фойда</b>\n✅ Олинган пулдан: <b>{loss(x.gain_got)}</b>\n"
+                   f"⏳ Қарздаги: <b>{loss(x.gain_debt)}</b>\nЖами фойда: <b>{loss(x.gain)}</b>")
+    if x.spent:
+        out.append(f"💸 Харажатлар: <b>{fmt_som(x.spent_total)}</b>\n"
+                   + "\n".join(f"▫️ {esc(k)}: {fmt_som(v)}" for k, v in x.spent))
+    if x.ready:
+        out.append(f"{'💰 Соф фойда' if x.net >= 0 else '🔻 Соф зарар'}: <b>{fmt_som(abs(x.net))}</b>")
+    else:
+        out.append("💰 Соф фойда: <b>ҳали ҳисоблаб бўлмайди</b>")
+    if x.known.unknown:
+        out.append(f"⚠️ {fmt_som(x.known.unknown)} сотувнинг таннархи йўқ, у фойдага қўшилмаган.\n"
+                   "Бу товар қайси хариддан чиққанини пастдаги «🔗» тугмасида белгиланг.")
+    return "\n\n".join(out)
 
 
 def doc_profit(b: P.Book, doc) -> str:
@@ -56,8 +73,7 @@ async def screen(event, s, user, shop_id: int, code: str) -> None:
     b = await P.book(s, shop.id)
     rows = b.by_product(start, end)
     out = [f"💹 <b>Соф фойда</b>\n{esc(shop.name)}\n{start:%d.%m.%Y} – {end:%d.%m.%Y}",
-           total_text(b.total(start, end)) + "\n\n"
-           + net_text(b.total(start, end).profit, await expenses.by_kind(s, shop.id, start, end))]
+           summary_text(await summary(s, shop.id, start, end, b))]
     for p, t in rows[:SHOWN]:
         money = (f"таннархи номаълум, сотув {fmt_som(t.unknown)}" if t.unknown and not t.revenue else
                  f"{fmt_som(t.revenue)} − {fmt_som(t.cost)}\n"
@@ -65,7 +81,9 @@ async def screen(event, s, user, shop_id: int, code: str) -> None:
         out.append(f"▫️ {esc(p.name)}, {fmt_qty(t.qty, p.unit) if t.qty >= 0 else '−' + fmt_qty(-t.qty, p.unit)}\n{money}")
     if len(rows) > SHOWN:
         out.append(f"... яна {len(rows) - SHOWN} та товар, тўлиғи PDF ва Excelда")
+    unknown = [p for p, t in rows if t.unknown][:5]
     await show(event, "\n\n".join(out), kb(
+        *[[btn(f"🔗 {p.name}: таннархи", "prod", shop.id, p.id)] for p in unknown],
         [btn("7 кун", "prof", shop.id, arg="week")],
         [btn("Бугун", "prof", shop.id, arg="day"), btn("Бу ой", "prof", shop.id, arg="month")],
         [btn("Ўтган ой", "prof", shop.id, arg="prev"), btn("Йил бошидан", "prof", shop.id, arg="year")],
@@ -166,6 +184,7 @@ async def product_card(event, s, user, shop_id: int, pid: int) -> None:
         [btn("🔗 Бошқа товардан олинади", "psrc", shop.id, p.id)],
         [btn("✏️ Таннархни ўзим ёзаман", "pcost", shop.id, p.id)],
         [btn("🔄 Ўз харидидан ҳисобланг", "pauto", shop.id, p.id)] if p.id in b.manual or p.id in b.sources else [],
+        [btn(f"📏 Ўлчови: {p.unit}, ўзгартириш", "punit", shop.id, p.id)],
         [btn("📦 Товарлар", "stock", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
 
@@ -187,8 +206,8 @@ def make() -> Router:
         start, end = R.period(callback_data.arg)
         b = await P.book(s, shop.id)
         make_, ext = (pdf.profit, "pdf") if callback_data.do == "profp" else (xlsx.profit, "xlsx")
-        data = await asyncio.to_thread(make_, shop, start, end, b.by_product(start, end), b.total(start, end),
-                                       await expenses.by_kind(s, shop.id, start, end))
+        data = await asyncio.to_thread(make_, shop, start, end, b.by_product(start, end),
+                                       await summary(s, shop.id, start, end, b))
         await send_pdf(c, data, f"foyda-{start:%Y%m%d}-{end:%Y%m%d}.{ext}")
 
     @r.callback_query(Cb.filter(F.do == "lots"))
@@ -291,6 +310,20 @@ def make() -> Router:
                 f"📦 {esc(p.name)}\n\nҲали бошқа товар хариди йўқ. Аввал «📥 Харид бўлими»да харид ёзинг.")
         await show(c, head, kb(*[[btn(x.name, "psrc", shop.id, p.id, str(x.id))] for x in rows],
                                [btn("⬅️ Орқага", "prod", shop.id, p.id)]))
+
+    @r.callback_query(Cb.filter(F.do == "punit"))
+    async def unit(c: CallbackQuery, callback_data: Cb, s, user):
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
+        p = await D.product(s, shop.id, callback_data.id)
+        if callback_data.arg:
+            await D.set_unit(s, user, shop, p.id, callback_data.arg)
+            await s.commit()
+            await product_card(c, s, user, shop.id, p.id)
+            return
+        await show(c, f"📦 <b>{esc(p.name)}</b>\n\nНимада ўлчанади? Ҳозир: {p.unit}\n\n"
+                      "Бутун мол, қўй каби бошлаб олинган товар учун «дона» ни танланг. "
+                      "Шунда уни килолаб сотсангиз ҳам фойда тўғри чиқади.", kb(
+            *[[btn(u, "punit", shop.id, p.id, u)] for u in D.UNITS], [btn("⬅️ Орқага", "prod", shop.id, p.id)]))
 
     @r.callback_query(Cb.filter(F.do == "pauto"))
     async def auto(c: CallbackQuery, callback_data: Cb, s, user):

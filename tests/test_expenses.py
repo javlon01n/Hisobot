@@ -25,7 +25,7 @@ async def test_expense_reduces_net_profit(t):
     assert f"XAR-{today().year}-000001" in out and "дўкон учун" in out and "Ижара" in out
     assert "XAR" in await spend(t, shop, 1, "250 000")
     out = await t.press(MAIN, "prof", shop, arg="month")
-    assert "Фойда: <b>200 000" in out and "Харажатлар: <b>300 000" in out and "Соф зарар: <b>100 000" in out
+    assert "Жами фойда: <b>200 000" in out and "Харажатлар: <b>300 000" in out and "Соф зарар: <b>100 000" in out
     assert "Зарар: <b>100 000" in await t.press(MAIN, "sh", shop)
     await t.press(MAIN, "profp", shop, arg="month")
     assert "Харажат: Ижара" in pdf_text(t) and "Соф зарар" in pdf_text(t)

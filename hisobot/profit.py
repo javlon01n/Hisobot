@@ -65,6 +65,7 @@ class Sold:
     qty: int  # qaytarilgan bo'lsa manfiy
     revenue: int
     cost: int | None
+    src: int = 0  # puli qaysi savdoniki (0 - botdan tashqari)
 
 
 @dataclass
@@ -150,14 +151,14 @@ class Book:
             self.taken.setdefault((x.doc_id, x.product_id), []).append([lot, x, x.qty])
             return
         q = min(x.qty, lot.left_qty) if lot.left_qty > 0 else x.qty
-        part = Sold(x.doc_id, x.day, x.product_id, q, x.revenue * q // x.qty, lot.share(q))
+        part = Sold(x.doc_id, x.day, x.product_id, q, x.revenue * q // x.qty, lot.share(q), x.src)
         lot.left_cost -= part.cost
         lot.left_qty -= q
         lot.note(x.product_id, q, part.revenue)
         self.sold.append(part)
         self.taken.setdefault((x.doc_id, x.product_id), []).append([lot, part, q])
         if x.qty > q:  # partiya tugadi, qolgani keyingisidan
-            self.sale(Sold(x.doc_id, x.day, x.product_id, x.qty - q, x.revenue - part.revenue, None))
+            self.sale(Sold(x.doc_id, x.day, x.product_id, x.qty - q, x.revenue - part.revenue, None, x.src))
 
     def buy(self, lot: Lot) -> None:
         self.lots.append(lot)
@@ -185,7 +186,7 @@ class Book:
         pid, qty, revenue = x.product_id, x.qty, x.revenue
 
         def write(q: int, value: int, cost: int | None) -> None:
-            self.sold.append(Sold(x.doc_id, x.day, pid, -q, -value, None if cost is None else -cost))
+            self.sold.append(Sold(x.doc_id, x.day, pid, -q, -value, None if cost is None else -cost, src))
 
         if pid in self.manual:
             write(qty, revenue, (self.manual[pid] * qty * 2 + 1000) // 2000)
@@ -261,7 +262,7 @@ async def book(s: AsyncSession, shop_id: int) -> Book:
             lots[doc, pid] = lot = Lot(doc, pid, goods[pid].unit, day, qty, net, qty, net)
             events.append((day, at, b.buy, (lot,)))
         elif Kind(kind) == Kind.sale:
-            events.append((day, at, b.sale, (Sold(doc, day, pid, qty, net, None),)))
+            events.append((day, at, b.sale, (Sold(doc, day, pid, qty, net, None, doc),)))
         elif Kind(kind) == Kind.return_in:
             events.append((day, at, b.customer_return, (Sold(doc, day, pid, qty, net, None), src)))
         else:

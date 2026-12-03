@@ -130,15 +130,35 @@ def deals(shop: Shop, start, end, docs: list[Document], kinds=tuple(Kind)) -> by
     return book(rows, WIDTHS + [24], bold)
 
 
-def profit(shop: Shop, start, end, rows, total, spent=()) -> bytes:
-    """Davrdagi sof foyda, tovarlar bo'yicha."""
+def profit(shop: Shop, start, end, rows, x) -> bytes:
+    """Davrdagi sof foyda: tovarlar, keyin yakun."""
     out = [["Соф фойда ҳисоботи"], ["Дўкон", shop.name], ["Давр", f"{start:%d.%m.%Y} – {end:%d.%m.%Y}"], [],
-           ["Товар", "Миқдор", "Бирлик", "Сотув", "Таннарх", "Фойда", "Таннархи номаълум сотув"]]
-    for x, t in rows:
-        out.append([x.name, Decimal(t.qty) / 1000, x.unit, _som(t.revenue), _som(t.cost), _som(t.profit), _som(t.unknown)])
-    out.append(["Жами", None, None, _som(total.revenue), _som(total.cost), _som(total.profit), _som(total.unknown)])
+           ["Товар", "Миқдор", "Бирлик", "Сотув", "Таннарх", "Фойда", "Таннархи киритилмаган сотув"]]
+    for g, t in rows:
+        known = t.revenue or t.cost
+        out.append([g.name, Decimal(t.qty) / 1000, g.unit, _som(t.revenue + t.unknown),
+                    _som(t.cost) if known else None, _som(t.profit) if known else None, _som(t.unknown)])
+    out.append(["Жами", None, None, _som(x.sales), _som(x.known.cost), _som(x.gain), _som(x.known.unknown)])
     bold = {0, 4, len(out) - 1}
-    out += [[f"Харажат: {k}", None, None, None, None, _som(-v)] for k, v in spent]
-    net = total.profit - sum(v for _, v in spent)
-    out.append(["Соф фойда" if net >= 0 else "Соф зарар", None, None, None, None, _som(net)])
-    return book(out, [28, 12, 10, 18, 18, 18, 26], bold | {len(out) - 1})
+
+    def line(name: str, v: int, strong: bool = False) -> None:
+        out.append([name, None, None, _som(v)])
+        if strong:
+            bold.add(len(out) - 1)
+
+    out.append([])
+    line("Сотув жами", x.sales, True)
+    line("Шундан олинган пул", x.got)
+    line("Шундан қарзда", x.debt)
+    if x.ready:
+        line("Таннарх", x.known.cost)
+        line("Фойда: олинган пулдан", x.gain_got)
+        line("Фойда: қарздаги", x.gain_debt)
+        line("Жами фойда", x.gain, True)
+    for k, v in x.spent:
+        line(f"Харажат: {k}", -v)
+    if x.ready:
+        line("Соф фойда" if x.net >= 0 else "Соф зарар", x.net, True)
+    else:
+        out.append(["Соф фойда", None, None, "ҳисоблаб бўлмайди"])
+    return book(out, [34, 12, 10, 18, 18, 18, 30], bold)

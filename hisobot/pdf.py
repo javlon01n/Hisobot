@@ -188,26 +188,42 @@ def _cols(v: int) -> tuple[str, str]:
     return (fmt_money(v) if v > 0 else "", fmt_money(-v) if v < 0 else "")
 
 
-def profit(shop: Shop, start, end, rows, total, spent=()) -> bytes:
-    """Davrdagi sof foyda, tovarlar bo'yicha."""
+def _minus(v: int) -> str:
+    return f"{'−' if v < 0 else ''}{fmt_money(abs(v))}"
+
+
+def profit(shop: Shop, start, end, rows, x) -> bytes:
+    """Davrdagi sof foyda: tovarlar, keyin yakun (olingan pul, qarz, xarajat)."""
     p = Page(shop)
     p.text("B", 15, "Соф фойда ҳисоботи", "C")
     p.text("", 10, f"{start:%d.%m.%Y} – {end:%d.%m.%Y}", "C")
     p.ln(2)
     out = [(["Товар", "Миқдор", "Сотув", "Таннарх", "Фойда"], None)]
-    for x, t in rows:
-        cost, gain = (fmt_money(t.cost), fmt_money(t.profit)) if t.revenue or t.cost else ("номаълум", "")
-        out.append(([x.name, fmt_qty(t.qty, x.unit) if t.qty >= 0 else "−" + fmt_qty(-t.qty, x.unit),
-                     fmt_money(t.revenue + t.unknown), cost, gain], None))
-    out.append(([("Жами (таннархи маълум)", 2), fmt_money(total.revenue), fmt_money(total.cost),
-                 fmt_money(total.profit)], BOLD))
-    if total.unknown:
-        out.append(([("Таннархи номаълум сотув", 2), fmt_money(total.unknown), "", ""], None))
-    for name, v in spent:
-        out.append(([(f"Харажат: {name}", 4), "−" + fmt_money(v)], None))
-    net = total.profit - sum(v for _, v in spent)
-    out.append(([("Соф фойда" if net >= 0 else "Соф зарар", 4), fmt_money(abs(net))], BOLD))
+    for g, t in rows:
+        cost, gain = (fmt_money(t.cost), _minus(t.profit)) if t.revenue or t.cost else ("киритилмаган", "—")
+        out.append(([g.name, fmt_qty(t.qty, g.unit) if t.qty >= 0 else "−" + fmt_qty(-t.qty, g.unit),
+                     _minus(t.revenue + t.unknown), cost, gain], None))
+    out.append(([("Жами", 2), _minus(x.sales), fmt_money(x.known.cost) if x.ready else "—",
+                 _minus(x.gain) if x.ready else "—"], BOLD))
     p.grid((40, 24, 30, 30, 30), ("LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"), out)
+    p.ln(5)
+    p.text("B", 12, "Якун")
+    p.ln(1)
+    out = [(["Кўрсаткич", "Сумма, сўм"], None), (["Сотув жами", _minus(x.sales)], BOLD),
+           (["   шундан олинган пул", _minus(x.got)], None), (["   шундан қарзда", _minus(x.debt)], None)]
+    if x.ready:
+        out += [(["Таннарх", fmt_money(x.known.cost)], None),
+                (["Фойда: олинган пулдан", _minus(x.gain_got)], None),
+                (["Фойда: қарздаги (ҳали олинмаган)", _minus(x.gain_debt)], None),
+                (["Жами фойда", _minus(x.gain)], BOLD)]
+    out += [([f"Харажат: {k}", "−" + fmt_money(v)], None) for k, v in x.spent]
+    name = "Соф зарар" if x.ready and x.net < 0 else "Соф фойда"
+    out.append(([name, fmt_money(abs(x.net)) if x.ready else "ҳисоблаб бўлмайди"], BOLD))
+    p.grid((100, 54), ("LEFT", "RIGHT"), out)
     p.ln(3)
-    p.text("", 9, "Таннархи номаълум сотув фойдага қўшилмаган.")
+    p.text("", 9, f"Қарз {local(now()):%d.%m.%Y} ҳолатига. Тўлов савдога боғланмаган бўлса, эски қарздан бошлаб ёпилади.")
+    if x.known.unknown:
+        p.ln(2)
+        p.text("B", 9, f"{fmt_money(x.known.unknown)} сўмлик сотувнинг таннархи киритилмаган, у фойдага қўшилмаган. "
+                       "Ботда «Соф фойда» ойнасида товар номи ёзилган «таннархи» тугмасини босиб, товар қайси хариддан чиққанини белгиланг.")
     return p.done()

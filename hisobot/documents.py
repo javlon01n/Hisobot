@@ -249,6 +249,19 @@ async def product(s: AsyncSession, shop_id: int, pid: int) -> Product:
     return p
 
 
+async def set_unit(s: AsyncSession, user: User, shop: Shop, pid: int, unit: str) -> Product:
+    """Adashib «кг» yozilgan molni «дона»ga o'tkazish. Eski hujjatlarning matni o'zgarmaydi."""
+    if unit not in UNITS:
+        raise InputError("Бундай ўлчов бирлиги йўқ")
+    await lock_shop(s, shop.id)
+    p = await product(s, shop.id, pid)
+    if p.unit != unit:
+        audit(s, shop.id, user, f"{p.name} ўлчови: {p.unit} ўрнига {unit}")
+        p.unit = unit
+        await s.flush()
+    return p
+
+
 async def add_product(s: AsyncSession, user: User, shop: Shop, name: str, unit: str) -> Product:
     name = clean_name(name, 60)
     if unit not in UNITS:
