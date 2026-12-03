@@ -206,8 +206,15 @@ async def view(event, s, user, shop_id: int, doc_id: int) -> None:
 
 
 def list_rows(docs, names, do: str, shop: int):
-    return [[btn(f"{'❌ ' if x.cancelled_at else ''}{x.doc_date:%d.%m} "
-                 f"{names[Kind(x.kind)]}: {fmt_money(x.total)}", do, shop, x.id)] for x in docs]
+    return [[btn(f"{n}. {x.doc_date:%d.%m}, {fmt_money(x.total)}", do, shop, x.id)]
+            for n, x in enumerate(docs, 1)]
+
+
+def list_text(docs, names) -> str:
+    # To'liq nomlar matnda, chunki uzun yozuv tugmaga sig'maydi.
+    return "\n\n" + "\n".join(
+        f"{n}. {'❌ ' if x.cancelled_at else ''}{x.doc_date:%d.%m} {names[Kind(x.kind)]}: {fmt_money(x.total)}"
+        for n, x in enumerate(docs, 1))
 
 
 def page_buttons(do: str, shop: int, pid: int, page: int, total: int):
@@ -276,8 +283,9 @@ def make() -> Router:
     @in_draft(StateFilter(Draft), Cb.filter(F.do == "ddel"))
     async def choose_delete(c: CallbackQuery, state: FSMContext):
         items = (await state.get_data())["items"]
-        await show(c, "Қайси товар олиб ташлансин?", kb(
-            *[[btn(f"{n}. {i['name']}: {fmt_money(i['total'])}", "dpop", arg=f"{n - 1}-{len(items)}")]
+        await show(c, "Қайси товар олиб ташлансин?\n\n" + "\n".join(
+            f"{n}. {esc(i['name'][:45])}: {fmt_money(i['total'])}" for n, i in enumerate(items, 1)), kb(
+            *[[btn(f"{n}. {i['name']}", "dpop", arg=f"{n - 1}-{len(items)}")]
               for n, i in enumerate(items, 1)], [btn("⬅️ Орқага", "dback")]))
 
     @in_draft(StateFilter(Draft), Cb.filter((F.do == "dpop") & F.arg.regexp(r"^[0-9]{1,3}-[0-9]{1,3}$")))
@@ -308,7 +316,7 @@ def make() -> Router:
     async def product_name(m: Message, state: FSMContext):
         await state.update_data(new_name=D.clean_name(m.text, 60))
         await state.set_state(Draft.new_unit)
-        await m.answer("Ўлчов бирлиги:", reply_markup=kb([btn(u, "dunit", arg=u) for u in D.UNITS]))
+        await show(m, "Ўлчов бирлиги:", kb([btn(u, "dunit", arg=u) for u in D.UNITS]))
 
     @in_draft(Draft.new_unit, Cb.filter(F.do == "dunit"))
     async def product_unit(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
@@ -327,8 +335,8 @@ def make() -> Router:
         await state.update_data(qty=q)
         await state.set_state(Draft.price)
         last = await D.last_price(s, partner, p.id, Kind(d["kind"]))
-        await m.answer(
-            f"{esc(p.name)}, {fmt_qty(q, p.unit)}\n1 {p.unit} нархини ёзинг:", reply_markup=kb(
+        await show(
+            m, f"{esc(p.name)}, {fmt_qty(q, p.unit)}\n1 {p.unit} нархини ёзинг:", kb(
                 [btn(f"Охирги нарх: {fmt_som(last)}", "dlast", arg=str(last))] if last else [],
                 [btn("Жами суммани ёзаман", "dtotal")], [btn("⬅️ Орқага", "dback")]))
 
@@ -421,7 +429,7 @@ def make() -> Router:
         p = await shop_partner(s, shop.id, callback_data.id)
         page = page_of(callback_data)
         rows, total_ = await D.listing(s, p, page, PAGE)
-        await show(c, f"📄 <b>{esc(p.name)}</b>: ҳужжатлар ({total_})", kb(
+        await show(c, f"📄 <b>{esc(p.name)}</b>: ҳужжатлар ({total_})" + list_text(rows, D.SHOP_NAMES), kb(
             *list_rows(rows, D.SHOP_NAMES, "d", shop.id), page_buttons("dl", shop.id, p.id, page, total_),
             [btn("⬅️ Орқага", "p", shop.id, p.id)]))
 
@@ -468,7 +476,7 @@ def make() -> Router:
         page = page_of(callback_data)
         rows, total_ = await D.listing(s, p, page, PAGE)
         # shop o'rnida hamkor id si: hujjat aynan shu hisobdan tekshiriladi.
-        await show(c, f"📄 <b>{esc(shop.name)}</b>: ҳужжатлар ({total_})", kb(
+        await show(c, f"📄 <b>{esc(shop.name)}</b>: ҳужжатлар ({total_})" + list_text(rows, D.PARTNER_NAMES), kb(
             *list_rows(rows, D.PARTNER_NAMES, "cd", p.id), page_buttons("cdl", 0, p.id, page, total_),
             [btn("⬅️ Орқага", "cl", id=p.id)]))
 

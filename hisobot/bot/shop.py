@@ -52,11 +52,12 @@ async def panel(event, s, user, shop_id: int) -> None:
 async def partner_list(event, s, user, shop_id: int, page: int = 0) -> None:
     shop, m = await require_member(s, user, shop_id)
     rows = await ledger.shop_balances(s, shop.id)
-    buttons = []
+    buttons, lines = [], []
     for p, b in rows[page * PAGE:(page + 1) * PAGE]:
         mark = "⚪️" if b == 0 else ("🟢" if b > 0 else "🔴")
-        buttons.append([btn(f"{mark} {p.name}: {fmt_som(abs(b))}", "p", shop.id, p.id)])
-    await show(event, "👥 <b>Ҳамкорлар</b>\n🔴 мен қарздорман, 🟢 у қарздор", kb(
+        buttons.append([btn(f"{mark} {p.name}", "p", shop.id, p.id)])
+        lines.append(f"{mark} {esc(p.name)}: {fmt_som(abs(b))}")
+    await show(event, "👥 <b>Ҳамкорлар</b>\n🔴 мен қарздорман, 🟢 у қарздор\n\n" + "\n".join(lines), kb(
         *buttons, page_row("pl", shop.id, page, len(rows)),
         [btn("➕ Янги ҳамкор", "pnew", shop.id)] if Perm.catalog in ROLE_PERMS[Role(m.role)] else [],
         [btn("⬅️ Орқага", "sh", shop.id)],

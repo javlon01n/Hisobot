@@ -30,9 +30,9 @@ async def home(event, s, user, is_owner: bool) -> None:
     if is_owner:
         rows.append([btn("👑 Платформа", "own")])
     for shop, m in shops:
-        rows.append([btn(f"🏪 {shop.name} ({ROLE_NAMES[Role(m.role)]})", "sh", shop.id)])
+        rows.append([btn(f"🏪 {shop.name}", "sh", shop.id)])
     for shop, p in accounts:
-        rows.append([btn(f"📒 {shop.name}: менинг ҳисобим", "cl", id=p.id)])
+        rows.append([btn(f"📒 {shop.name}", "cl", id=p.id)])
     if len(rows) == 1:
         if is_owner:
             await owner_panel(event, s)
@@ -41,7 +41,10 @@ async def home(event, s, user, is_owner: bool) -> None:
         else:
             await partner_panel(event, s, user, accounts[0][1].id)
     elif rows:
-        await show(event, "Дўконни танланг:", kb(*rows))
+        out = ["Танланг:"]
+        out += [f"🏪 {esc(shop.name)}: {ROLE_NAMES[Role(m.role)]}" for shop, m in shops]
+        out += [f"📒 {esc(shop.name)}: менинг ҳисобим" for shop, _ in accounts]
+        await show(event, "\n".join(out), kb(*rows))
     elif not user.phone:
         message = event if isinstance(event, Message) else event.message
         await message.answer(
