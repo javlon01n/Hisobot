@@ -8,9 +8,13 @@ from sqlalchemy import func, select
 
 from ..access import TARIFFS, Denied, can_write
 from ..models import Member, Role, Shop, ShopPayment
-from ..money import InputError, fmt_som, norm_phone, parse_money
+from ..money import InputError, fmt_som, parse_money
 from ..shops import audit, change_main, clean_name, open_shop, pay_subscription, registered
+from . import phone
 from .ui import PAGE, Cb, btn, esc, kb, page_row, show
+
+
+MAIN_PHONE = "Бош админнинг телефон рақамини юборинг."
 
 
 class New(StatesGroup):
@@ -87,13 +91,14 @@ def make() -> Router:
     async def name(m: Message, state: FSMContext):
         await state.update_data(name=clean_name(m.text))
         await state.set_state(New.phone)
-        await m.answer("Бош админнинг телефон рақамини ёзинг:")
+        await phone.ask(m, MAIN_PHONE)
 
-    @r.message(New.phone, F.text)
-    async def phone(m: Message, state: FSMContext):
-        await state.update_data(phone=norm_phone(m.text))
+    async def new_phone(event, number, s, user, state: FSMContext):
+        await state.update_data(phone=number)
         await state.set_state(New.tariff)
-        await m.answer("Тарифни танланг:", reply_markup=kb(*tariff_rows("onewt")))
+        await show(event, "Тарифни танланг:", kb(*tariff_rows("onewt")))
+
+    phone.step(r, New.phone, MAIN_PHONE, new_phone)
 
     @r.callback_query(New.tariff, Cb.filter(F.do == "onewt"))
     async def create(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
@@ -158,24 +163,26 @@ def make() -> Router:
         await get_shop(s, callback_data.shop)
         await state.set_state(New.swap)
         await state.set_data({"shop": callback_data.shop})
-        await show(c, "Янги бош админнинг телефон рақамини ёзинг:",
-                   kb([btn("Бекор қилиш", "oshop", callback_data.shop)]))
+        await phone.ask(c, "Янги бош админнинг телефон рақамини юборинг.")
 
-    @r.message(New.swap, F.text)
-    async def swap_phone(m: Message, s, state: FSMContext):
-        phone = norm_phone(m.text)
+    async def swap_phone(event, number, s, user, state: FSMContext):
         x = await get_shop(s, (await state.get_data())["shop"])
-        await state.update_data(phone=phone)
-        await m.answer(
-            f"<b>{esc(x.name)}</b> дўконининг бош админи {phone} бўлсинми? "
+        await state.update_data(phone=number)
+        await show(
+            event,
+            f"<b>{esc(x.name)}</b> дўконининг бош админи {number} бўлсинми? "
             "Эски бош админ бу дўконга кира олмай қолади.",
-            reply_markup=kb([btn("Ҳа, алмаштирилсин", "oswap2", x.id)], [btn("Йўқ", "oshop", x.id)]))
+            kb([btn("Ҳа, алмаштирилсин", "oswap2", x.id, arg=number), btn("✏️ Бошқа рақам", "oswap", x.id)],
+               [btn("Йўқ", "oshop", x.id)]))
+
+    # Bu yerda tasdiqlash savoli o'zida bor, alohida so'ralmaydi.
+    phone.step(r, New.swap, "", swap_phone, confirm=False)
 
     @r.callback_query(New.swap, Cb.filter(F.do == "oswap2"))
     async def swap_save(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         d = await state.get_data()
         # Eski tasdiq tugmasi boshqa do'konga ta'sir qilmaydi.
-        if d["shop"] != callback_data.shop or "phone" not in d:
+        if d["shop"] != callback_data.shop or d.get("phone") != callback_data.arg:
             raise Denied("Бу тугма эскирган")
         x = await get_shop(s, d["shop"])
         old_phone = await change_main(s, user, x, d["phone"])

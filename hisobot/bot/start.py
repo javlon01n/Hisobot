@@ -2,13 +2,13 @@ from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
-from sqlalchemy import select
 
 from .. import ledger
 from ..access import memberships, partnerships, require_partner
-from ..models import Role, User
-from ..money import InputError, norm_phone
+from ..models import Role
+from ..money import InputError
 from ..shops import ROLE_NAMES
+from .phone import is_own, not_in_step, verify_own
 from .owner import panel as owner_panel
 from .shop import panel as shop_panel
 from .ui import CONTACT_KB, Cb, btn, esc, kb, show
@@ -65,18 +65,12 @@ def make() -> Router:
         await state.clear()
         await m.answer("Рақамингизни улашинг.", reply_markup=CONTACT_KB)
 
-    @r.message(F.contact)
+    @r.message(F.contact, not_in_step)
     async def contact(m: Message, s, user, is_owner, state: FSMContext):
         # Faqat Telegram tasdiqlagan o'z raqami: birovning kontakti o'tmaydi.
-        if m.contact.user_id != m.from_user.id or m.forward_origin:
+        if not is_own(m):
             raise InputError("Фақат ўз рақамингизни тугма орқали улашинг")
-        phone = norm_phone("+" + m.contact.phone_number.lstrip("+"))
-        old = await s.scalar(select(User).where(User.phone == phone, User.id != user.id))
-        if old:
-            old.phone = None
-            await s.flush()
-        user.phone = phone
-        await s.commit()
+        await verify_own(s, user, m)
         await state.clear()
         await m.answer("Рақамингиз тасдиқланди.", reply_markup=ReplyKeyboardRemove())
         await home(m, s, user, is_owner)

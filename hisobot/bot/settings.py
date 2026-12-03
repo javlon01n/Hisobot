@@ -10,8 +10,9 @@ from sqlalchemy import func, select
 from ..access import Denied, Perm, partner_document, require_member, require_partner, shop_partner
 from ..config import local
 from ..models import Audit, Member, Role
-from ..money import InputError, norm_phone
+from ..money import InputError
 from ..shops import audit, clean_name, registered, set_partner_phone
+from . import phone
 from .shop import partner_card
 from .ui import PAGE, Cb, btn, esc, kb, page_row, show
 
@@ -84,23 +85,23 @@ def make() -> Router:
 
     # --- hamkor raqami ---
     @r.callback_query(Cb.filter(F.do == "pphone"))
-    async def phone(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+    async def change_phone(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
         p = await shop_partner(s, shop.id, callback_data.id)
         await state.set_state(Edit.phone)
         await state.set_data({"shop": shop.id, "partner": p.id})
-        await show(c, f"{esc(p.name)} учун янги рақамни ёзинг. Ҳисобни энди фақат шу рақам эгаси кўради:",
-                   kb([btn("Бекор қилиш", "p", shop.id, p.id)]))
+        await phone.ask(c, f"{esc(p.name)} учун янги рақамни юборинг. Ҳисобни энди фақат шу рақам эгаси кўради.")
 
-    @r.message(Edit.phone, F.text)
-    async def save_phone(m: Message, s, user, state: FSMContext):
+    async def save_phone(event, number, s, user, state: FSMContext):
         d = await state.get_data()
         shop, _ = await require_member(s, user, d["shop"], Perm.catalog)
         p = await shop_partner(s, shop.id, d["partner"])
-        await set_partner_phone(s, user, p, norm_phone(m.text))
+        await set_partner_phone(s, user, p, number)
         await state.clear()
         await s.commit()
-        await partner_card(m, s, user, shop.id, p.id)
+        await partner_card(event, s, user, shop.id, p.id)
+
+    phone.step(r, Edit.phone, "Янги рақамни юборинг.", save_phone)
 
     # --- hamkor savoli ---
     @r.callback_query(Cb.filter(F.do == "ask"))

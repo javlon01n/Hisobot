@@ -7,11 +7,16 @@ from aiogram.types import CallbackQuery, Message
 from .. import ledger
 from ..access import ROLE_PERMS, Perm, in_grace, can_write, require_member, shop_partner
 from ..models import Role
-from ..money import fmt_som, norm_phone, parse_money
+from ..money import fmt_som, parse_money
 from ..shops import (
     ROLE_NAMES, add_member, add_partner, clean_name, members, registered, remove_member,
 )
+from . import phone
 from .ui import PAGE, Cb, btn, esc, kb, page_row, show
+
+
+PARTNER_PHONE = "Ҳамкорнинг телефон рақамини юборинг."
+MEMBER_PHONE = "Янги админнинг телефон рақамини юборинг."
 
 
 class Add(StatesGroup):
@@ -124,16 +129,17 @@ def make() -> Router:
     async def p_name(m: Message, state: FSMContext):
         await state.update_data(name=clean_name(m.text))
         await state.set_state(Add.p_phone)
-        await m.answer("Телефон рақамини ёзинг. Рақами бўлмаса, «-» белгисини юборинг:")
+        await phone.ask(m, PARTNER_PHONE, optional=True)
 
-    @r.message(Add.p_phone, F.text)
-    async def p_phone(m: Message, state: FSMContext):
-        await state.update_data(phone=None if m.text.strip() == "-" else norm_phone(m.text))
+    async def p_phone(event, number, s, user, state: FSMContext):
+        await state.update_data(phone=number)
         await state.set_state(Add.p_side)
-        await m.answer("Бошланғич ҳисоб қандай?", reply_markup=kb(
+        await show(event, "Бошланғич ҳисоб қандай?", kb(
             [btn("Ҳисоб тенг", "pside", arg="0")],
             [btn("Мен қарздорман", "pside", arg="-"), btn("У қарздор", "pside", arg="+")],
         ))
+
+    phone.step(r, Add.p_phone, PARTNER_PHONE, p_phone, optional=True)
 
     async def finish(event, s, user, state: FSMContext, opening: int):
         d = await state.get_data()
@@ -168,15 +174,15 @@ def make() -> Router:
         await require_member(s, user, callback_data.shop, Perm.manage)
         await state.set_state(Add.m_phone)
         await state.set_data({"shop": callback_data.shop})
-        await show(c, "Янги админнинг телефон рақамини ёзинг:",
-                   kb([btn("Бекор қилиш", "ml", callback_data.shop)]))
+        await phone.ask(c, MEMBER_PHONE)
 
-    @r.message(Add.m_phone, F.text)
-    async def m_phone(m: Message, state: FSMContext):
-        await state.update_data(phone=norm_phone(m.text))
+    async def m_phone(event, number, s, user, state: FSMContext):
+        await state.update_data(phone=number)
         await state.set_state(Add.m_role)
-        await m.answer("Ролини танланг:", reply_markup=kb(
+        await show(event, "Ролини танланг:", kb(
             [btn(ROLE_NAMES[x], "mrole", arg=x) for x in (Role.admin, Role.cashier)]))
+
+    phone.step(r, Add.m_phone, MEMBER_PHONE, m_phone)
 
     @r.callback_query(Add.m_role, Cb.filter(F.do == "mrole"))
     async def m_role(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
