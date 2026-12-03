@@ -54,6 +54,7 @@ class Quick(StatesGroup):
 
 class Paid(StatesGroup):
     amount = State()
+    who = State()  # qarzga olgan oddiy xaridorning ismi
 
 
 METHODS = ("Нақд", "Карта", "Ҳисоб рақам")
@@ -529,7 +530,7 @@ async def unpaid(s, shop, p):
         Document.partner_id == p.id, Document.kind == Kind.sale, Document.cancelled_at.is_(None))
         .order_by(Document.doc_date.desc(), Document.id.desc()))
     left = [(d, part[d.id].total - part[d.id].got) for d in docs if f"pay-{d.id}" not in done]
-    return [[btn(f"{d.number} · {d.doc_date:%d.%m} · {fmt_money(v)}", "dpart", shop.id, d.id)] for d, v in left if v > 0][:10]
+    return [[btn(f"{D.debtor(d) or d.number} · {d.doc_date:%d.%m} · {fmt_money(v)}", "dpart", shop.id, d.id)] for d, v in left if v > 0][:10]
 
 
 async def begin(event, s, user, state: FSMContext, shop_id: int, partner_id: int, what: str) -> None:
@@ -597,7 +598,8 @@ async def after_save(event, s, shop, doc, balance: int, tail: str) -> None:
         ask = f"\n\n💰 <b>{q}</b>"
         rows = [[btn("✅ Ҳа, ҳаммасини", "dpay", shop.id, doc.id, str(doc.total))],
                 [btn("✏️ Бир қисмини", "dpart", shop.id, doc.id)],
-                [btn("📒 Йўқ, қарзга", "buy" if kind == Kind.purchase else "sh", shop.id)]]
+                [btn("📒 Йўқ, қарзга", "dwho", shop.id, doc.id) if kind == Kind.sale and doc.partner.name == WALK_IN
+                 else btn("📒 Йўқ, қарзга", "buy" if kind == Kind.purchase else "sh", shop.id)]]
     p, invite = doc.partner, []
     lots = []
     if kind == Kind.purchase:
@@ -637,6 +639,14 @@ async def ask_day(c: CallbackQuery, month: date) -> None:
         lambda text, m: btn(text, "dday", arg=f"{m:%Y%m}"), cal.FIRST,
         [btn("Бугун", "dday", arg=f"{t:%Y%m%d}"), btn("Кеча", "dday", arg=f"{t - timedelta(days=1):%Y%m%d}")],
         [btn("⬅️ Орқага", "dback")]))
+
+
+async def ask_who(event, state: FSMContext, shop, doc, head: str = "") -> None:
+    """Oddiy xaridor qarzga oldi: kimligi keyin adashmasin."""
+    await state.set_state(Paid.who)
+    await state.set_data({"shop": shop.id, "doc": doc.id})
+    await show(event, f"{head}📒 {doc.number}\n\nКим қарзга олди? Исмини ёзинг.\nМасалан: Али, 3-уй",
+               kb([btn("⏭ Исмсиз", "sh", shop.id)]))
 
 
 async def ask_method(event, shop, doc, value: int) -> None:
@@ -718,6 +728,22 @@ def make() -> Router:
         await state.clear()
         await ask_method(m, shop, doc, value)
 
+    @r.callback_query(Cb.filter(F.do == "dwho"))
+    async def who(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        shop, doc = await payable(s, user, callback_data.shop, callback_data.id)
+        await ask_who(c, state, shop, doc)
+
+    @r.message(Paid.who, F.text)
+    async def who_name(m: Message, s, user, state: FSMContext):
+        d = await state.get_data()
+        shop, doc = await payable(s, user, d["shop"], d["doc"])
+        if Kind(doc.kind) != Kind.sale or doc.partner.name != WALK_IN:
+            raise InputError("Бу савдо оддий харидорники эмас")
+        await D.set_debtor(s, user, shop, doc, m.text)
+        await s.commit()
+        await state.clear()
+        await view(m, s, user, shop.id, doc.id)
+
     @r.callback_query(Cb.filter((F.do == "dpay2") & F.arg.regexp(r"^[0-9]{1,16}-[0-2]$")))
     async def pay_save(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         await state.clear()
@@ -733,6 +759,9 @@ def make() -> Router:
         if not created:
             raise InputError("Бу ҳужжатнинг тўлови аввал ёзилган. Яна тўлов: «Пул олдим / бердим»")
         sent = await notify(c.bot, s, shop, paid, user, "🔔 Янги ҳужжат")
+        if value < doc.total and Kind(doc.kind) == Kind.sale and doc.partner.name == WALK_IN and not D.debtor(doc):
+            await ask_who(c, state, shop, doc, f"✅ {fmt_som(value)} сақланди. Қолгани қарзда.\n\n")
+            return
         await after_save(c, s, shop, paid, await ledger.balance(s, doc.partner),
                          "\n\n📨 Ҳамкорга хабар юборилди" if sent else "")
 

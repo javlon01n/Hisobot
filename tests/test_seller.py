@@ -360,3 +360,24 @@ async def test_home_is_short_and_delete_asks(t):
     assert await t.scalar(select(Member.active).where(Member.id == mid))
     await t.press(MAIN, "mdel2", shop, mid)
     assert not await t.scalar(select(Member.active).where(Member.id == mid))
+
+
+async def test_walk_in_debtor_name(t):
+    shop = await shop_of(t)
+
+    async def sell():
+        await t.press(MAIN, "dwalk", shop, arg="sale")
+        await t.say(MAIN, "Гўшт 2 кг 100000")
+        await t.press(MAIN, "dsave")
+        return await t.scalar(select(Document.id).where(Document.kind == Kind.sale).order_by(Document.id.desc()))
+
+    doc = await sell()
+    assert "Ким қарзга олди" in await t.press(MAIN, "dwho", shop, doc)
+    assert "Қарздор: Али" in await t.say(MAIN, "Али")
+    part = await sell()
+    assert "Ким қарзга олди" in await t.press(MAIN, "dpay2", shop, part, "5000000-0")
+    await t.say(MAIN, "Вали")
+    await t.press(MAIN, "dwalk", shop, arg="pay")
+    assert any(x.startswith("Али · ") and x.endswith("200 000") for x in buttons(t))
+    full = await sell()
+    assert "Ким қарзга" not in await t.press(MAIN, "dpay2", shop, full, "20000000-0")

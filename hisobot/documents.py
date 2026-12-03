@@ -121,6 +121,30 @@ async def lots_of(s: AsyncSession, doc: Document) -> dict[int, str]:
     return {r.n: f"{r.lot_doc}-{r.lot_product}" for r in rows}
 
 
+DEBTOR = "Қарздор: "
+
+
+def debtor(doc: Document) -> str:
+    """Oddiy xaridorning qarzga sotuvda yozilgan ismi."""
+    first = (doc.note or "").split("; ", 1)[0]
+    return first.removeprefix(DEBTOR) if first.startswith(DEBTOR) else ""
+
+
+async def set_debtor(s: AsyncSession, user: User, shop: Shop, doc: Document, name: str) -> None:
+    await lock_shop(s, shop.id)
+    await s.refresh(doc, ["note", "cancelled_at"])
+    if doc.cancelled_at:
+        raise InputError("Ҳужжат бекор қилинган")
+    name = clean_name(name.replace(";", " "), 60)
+    rest = (doc.note or "").split("; ")[1:] if debtor(doc) else [doc.note] if doc.note else []
+    note = "; ".join([DEBTOR + name, *rest])
+    if len(note) > 300:
+        raise InputError("Изоҳ жуда узун, қисқароқ исм ёзинг")
+    doc.note = note
+    audit(s, shop.id, user, f"{doc.number} қарздор исми: {name}")
+    await s.flush()
+
+
 def need_reason(kind: Kind, note: str | None) -> None:
     if kind in FIXES and not (note or "").strip():
         raise InputError("Тузатиш сабабини ёзинг")
