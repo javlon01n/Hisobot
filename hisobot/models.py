@@ -133,6 +133,27 @@ class ProductCost(Base):
     source_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
 
 
+class ProductSource(Base):
+    """Bir tovar bir nechta olingan tovardan chiqishi mumkin: masalan son go'shti qora moldan ham, buqadan ham."""
+    __tablename__ = "product_sources"
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+
+
+class OldStockCost(Base):
+    """Partiyadan oldin (eski qoldiqdan) sotilganining 1 birlik tannarxi."""
+    __tablename__ = "old_stock_costs"
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    price: Mapped[int] = mapped_column(BigInteger)
+
+
+class LotEarly(Base):
+    """Partiyaga shu kuni undan oldin yozilgan sotuvlar ham kiradi (xarid kech yozilgan)."""
+    __tablename__ = "lot_early"
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+
+
 class LotClose(Base):
     """Tugatilgan partiya. Partiya - bitta xarid hujjatidagi bitta tovar."""
     __tablename__ = "lot_closes"

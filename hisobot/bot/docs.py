@@ -499,7 +499,14 @@ async def after_save(event, s, shop, doc, balance: int, tail: str) -> None:
     lots = []
     if kind == Kind.purchase:
         tail += "\n\n🧺 Янги партия очилди: сотилгани ва фойдаси «Партиялар»да кўринади."
-        lots = [btn(f"🧺 Партия: {x.name}", "lot", shop.id, doc.id, str(x.product_id)) for x in doc.lines[:3]]
+        book = await P.book(s, shop.id)
+        old = {id(y): y for x in book.lots if x.doc_id == doc.id for y in book.older(x)}
+        if old:
+            tail += ("\n\n⚠️ <b>Эски партия ҳали очиқ.</b> Тугаган бўлса, ёпинг: шунда янги сотувлар "
+                     "янги партияга ёзилади ва фойдаси алоҳида чиқади.")
+        lots = [btn(f"✅ Эскиси тугади: {book.products[y.product_id].name}", "lclose", shop.id, y.doc_id, str(y.product_id))
+                for y in list(old.values())[:3]]
+        lots += [btn(f"🧺 Партия: {x.name}", "lot", shop.id, doc.id, str(x.product_id)) for x in doc.lines[:3]]
     if p.phone and not await registered(s, p.phone):
         tail += "\n\n📭 Ҳамкор ҳали ботга кирмаган, хабар бормади. Унга ҳавола юборинг."
         me = await event.bot.me()

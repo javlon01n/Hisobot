@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import numbers, returns
 from .access import Denied, can_cancel
 from .config import local, now, today
-from .models import Document, DocumentEdit, Kind, Line, Member, Partner, Product, ProductCost, Shop, User
+from .models import Document, DocumentEdit, Kind, Line, Member, Partner, Product, ProductCost, ProductSource, Shop, User
 from .money import MAX_MONEY, InputError, fmt_money, fmt_qty, fmt_som, line_total, parse_discount, price_from_total
 from .shops import audit, clean_name, lock_shop
 
@@ -233,6 +233,7 @@ async def products_for(s: AsyncSession, shop_id: int, kind: Kind) -> list[Produc
     rows = await products(s, shop_id)
     q = select(Line.product_id).join(Document).where(Document.shop_id == shop_id, Document.cancelled_at.is_(None))
     whole = set(await s.scalars(select(ProductCost.source_id).where(ProductCost.source_id.is_not(None))))
+    whole |= set(await s.scalars(select(ProductSource.source_id)))
     if kind == Kind.purchase:
         bought = set(await s.scalars(q.where(Document.kind == Kind.purchase))) | whole
         return [p for p in rows if p.id in bought]

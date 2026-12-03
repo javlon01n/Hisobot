@@ -12,6 +12,7 @@ from .. import pdf, xlsx
 from .. import profit as P
 from .. import reports as R
 from ..access import Perm, require_member
+from ..config import local
 from ..money import fmt_qty, fmt_som, parse_money
 from ..paid import Summary, summary
 from .stats import PICK, pick_dates, send_pdf
@@ -23,6 +24,7 @@ LOTS = 5
 
 class Cost(StatesGroup):
     price = State()
+    old = State()
 
 
 def total_text(t: P.Total) -> str:
@@ -54,7 +56,8 @@ def summary_text(x: Summary) -> str:
         out.append("💰 Соф фойда: <b>ҳали ҳисоблаб бўлмайди</b>")
     if x.known.unknown:
         out.append(f"⚠️ {fmt_som(x.known.unknown)} сотувнинг таннархи йўқ, у фойдага қўшилмаган.\n"
-                   "Бу товар қайси хариддан чиққанини пастдаги «🔗» тугмасида белгиланг.")
+                   "Сабаби: товар партияга боғланмаган ёки партия келмасдан олдин сотилган. "
+                   "Пастдаги «🔗» тугмасида белгиланг.")
     return "\n\n".join(out)
 
 
@@ -103,15 +106,19 @@ def cost_text(b: P.Book, p) -> str:
     return "Таннарх: <b>номаълум</b> ⚠️"
 
 
+def source_names(b: P.Book, pid: int) -> str:
+    return ", ".join(sorted(f"«{esc(b.products[x].name)}»" for x in b.sources[pid]))
+
+
 def stock_text(b: P.Book, p) -> str:
-    if b.root(p.id) != p.id:
-        return f"🔗 «{esc(b.products[b.root(p.id)].name)}» дан олинади"
+    if p.id in b.sources:
+        return f"🔗 {source_names(b, p.id)} дан олинади"
     if not b.lots_of(p.id, False):
         return "Қолдиқ: харид ёзилмаган"
-    over = sum(x.qty for x in b.waiting if b.root(x.product_id) == p.id and b.products[x.product_id].unit == p.unit)
-    if over:
-        return f"Қолдиқ: ⚠️ ёзилган хариддан {fmt_qty(over, p.unit)} кўп сотилган"
+    over = sum(x.qty for x in b.waiting if x.product_id == p.id and b.products[x.product_id].unit == p.unit)
     lots = b.lots_of(p.id)
+    if over and not lots:
+        return f"Қолдиқ: ⚠️ ёзилган хариддан {fmt_qty(over, p.unit)} кўп сотилган"
     if any(not x.by_weight for x in lots):
         return f"Очиқ партиялар: <b>{len(lots)}</b>"
     return f"Қолдиқ: <b>{fmt_qty(sum(x.left_qty for x in lots), p.unit)}</b>"
@@ -121,9 +128,14 @@ def lot_name(b: P.Book, x: P.Lot) -> str:
     return f"{b.products[x.product_id].name}, {fmt_qty(x.qty, x.unit)}"
 
 
+def came(x: P.Lot) -> str:
+    at = local(x.at)
+    return f"{at:%d.%m.%Y %H:%M}" if at.date() == x.day else f"{x.day:%d.%m.%Y}"
+
+
 def lot_text(b: P.Book, x: P.Lot) -> str:
     """Olindi, sotildi, qoldi, foyda."""
-    out = [f"📦 <b>{esc(lot_name(b, x))}</b>", f"{x.day:%d.%m.%Y}, {'🟢 очиқ' if x.open else '✅ тугаган'}",
+    out = [f"📦 <b>{esc(lot_name(b, x))}</b>", f"{came(x)}, {'🟢 очиқ' if x.open else '✅ тугаган'}",
            f"Олинди: <b>{fmt_som(x.cost)}</b>", f"Сотилди: <b>{fmt_som(x.sold)}</b>"]
     if x.profit >= 0:
         out.append(f"💹 {'Ҳозирча фойда' if x.open else 'Фойда'}: <b>{fmt_som(x.profit)}</b>")
@@ -156,14 +168,21 @@ async def lot_card(event, s, user, shop_id: int, doc_id: int, pid: int) -> None:
     b, x = await P.find_lot(s, shop.id, doc_id, pid)
     parts = "\n".join(f"▫️ {esc(b.products[k].name)}: {fmt_qty(max(q, 0), b.products[k].unit)} = {fmt_som(max(v, 0))}"
                       for k, (q, v) in sorted(x.parts.items(), key=lambda i: -i[1][1])[:20])
-    older = [y for y in b.lots_of(pid) if y is not x]
+    older = b.older(x) if x.open else []
     hint = ("\n\n⚠️ Бу товарнинг эскироқ партияси ҳали очиқ. Сотувлар аввал ўшанга ёзилади. У тугаган бўлса, ёпинг."
-            if older and x.open and b.lots_of(pid)[0] is not x else "")
+            if older else "")
+    early, before = (doc_id, pid) in b.early, b.before(x)
+    hint += (f"\n\n🕐 {x.day:%d.%m.%Y} куни бошидан сотилгани ҳисобланади." if early else
+             f"\n\n🕐 Фақат партия келгандан ({came(x)}) кейинги сотувлар ҳисобланади.")
+    if before and not early:
+        hint += f"\nШу куни ундан олдин сотилган: {fmt_som(sum(y.revenue for y in before))}. У бу партияга кирмаган."
     await show(event, f"{lot_text(b, x)}\n\n<b>Нима сотилди:</b>\n{parts or 'Ҳали сотув йўқ.'}{hint}", kb(
         [btn("🔗 Шундан чиқадиган товарлар", "lpart", shop.id, doc_id, f"{pid}")],
         [btn("✅ Партия тугади, ёпиш", "lclose", shop.id, doc_id, str(pid))] if not x.closed and x.open else [],
         [btn("↩️ Қайта очиш", "lopen", shop.id, doc_id, str(pid))] if x.closed else [],
-        [btn(f"⚠️ Эскиси: {lot_name(b, b.lots_of(pid)[0])}", "lot", shop.id, b.lots_of(pid)[0].doc_id, str(pid))] if hint else [],
+        *[[btn(f"⚠️ Эскиси: {lot_name(b, y)}", "lot", shop.id, y.doc_id, str(y.product_id))] for y in older[:3]],
+        [btn("🕐 Олдингиларни чиқариб ташлаш" if early else "🕐 Шу кунги олдингиларни ҳам қўшиш", "learly", shop.id, doc_id,
+             str(pid))] if early or before else [],
         [btn("📄 Харид ҳужжати", "d", shop.id, doc_id)],
         [btn("🧺 Партиялар", "lots", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
@@ -175,14 +194,19 @@ async def product_card(event, s, user, shop_id: int, pid: int) -> None:
     if p.id in b.manual:
         how = "қўлда ёзилган"
     elif p.id in b.sources:
-        how = f"«{esc(b.products[b.sources[p.id]].name)}» партияси нархи"
+        how = f"{source_names(b, p.id)} партияси нархи"
     else:
         how = "шу товар партияси нархи"
+    old = [y for y in b.waiting if y.product_id == p.id]
     await show(event, f"📦 <b>{esc(p.name)}</b>\n\n{stock_text(b, p)}\n\n{cost_text(b, p)}\n<i>Қаердан: {how}</i>\n\n"
+                      + (f"🕰 Партиядан олдин сотилган: <b>{fmt_som(sum(y.revenue for y in old))}</b>\n"
+                         f"Эски қолдиқ таннархи: <b>{fmt_som(b.old_cost[p.id]) if p.id in b.old_cost else 'ёзилмаган'}</b>\n\n"
+                         if old else "") +
                       "Бутун олиб, майдалаб сотсангиз (масалан мол олиб, лаҳм сотсангиз), "
                       "«Бошқа товардан» ни босиб, олинган товарни танланг.", kb(
         [btn("🔗 Бошқа товардан олинади", "psrc", shop.id, p.id)],
         [btn("✏️ Таннархни ўзим ёзаман", "pcost", shop.id, p.id)],
+        [btn("🕰 Эски қолдиқ таннархи", "pold", shop.id, p.id)] if old else [],
         [btn("🔄 Ўз харидидан ҳисобланг", "pauto", shop.id, p.id)] if p.id in b.manual or p.id in b.sources else [],
         [btn(f"📏 Ўлчови: {p.unit}, ўзгартириш", "punit", shop.id, p.id)],
         [btn("📦 Товарлар", "stock", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
@@ -226,9 +250,12 @@ def make() -> Router:
     async def ask_close(c: CallbackQuery, callback_data: Cb, s, user):
         shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
         b, x = await P.find_lot(s, shop.id, callback_data.id, int(callback_data.arg))
+        newer = [y for y in b.rivals(x) if b.lots.index(y) > b.lots.index(x)][:3]
         await show(c, f"{lot_text(b, x)}\n\n<b>Партия тугадими?</b>\nЁпилгач, кейинги сотувлар кейинги партияга ёзилади. "
-                      + ("Қопланмай қолган пул зарар бўлиб ёзилади." if x.left_cost else ""), kb(
-            [btn("✅ Ҳа, тугади", "lclose2", shop.id, x.doc_id, callback_data.arg)],
+                      + ("Қопланмай қолган пул зарар бўлиб ёзилади." if x.left_cost else "")
+                      + ("\n\nЯнгиси келганда тугаган бўлса, ўшани босинг: ундан кейинги сотувлар янгисига ўтади." if newer else ""), kb(
+            *[[btn(f"🕐 {came(y)} да тугаган", "lclose3", shop.id, x.doc_id, f"{callback_data.arg}-{y.doc_id}")] for y in newer],
+            [btn("✅ Ҳозир тугади", "lclose2", shop.id, x.doc_id, callback_data.arg)],
             [btn("⬅️ Йўқ", "lot", shop.id, x.doc_id, callback_data.arg)]))
 
     @r.callback_query(Cb.filter(F.do.in_({"lclose2", "lopen"}) & lot_arg))
@@ -236,6 +263,22 @@ def make() -> Router:
         shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
         pid = int(callback_data.arg)
         await P.set_closed(s, user, shop, callback_data.id, pid, callback_data.do == "lclose2")
+        await s.commit()
+        await lot_card(c, s, user, shop.id, callback_data.id, pid)
+
+    @r.callback_query(Cb.filter((F.do == "lclose3") & F.arg.regexp(r"^[0-9]{1,12}-[0-9]{1,12}$")))
+    async def close_at(c: CallbackQuery, callback_data: Cb, s, user):
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
+        pid, newer = (int(x) for x in callback_data.arg.split("-"))
+        await P.set_closed(s, user, shop, callback_data.id, pid, True, newer)
+        await s.commit()
+        await lot_card(c, s, user, shop.id, callback_data.id, pid)
+
+    @r.callback_query(Cb.filter((F.do == "learly") & lot_arg))
+    async def early(c: CallbackQuery, callback_data: Cb, s, user):
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
+        pid = int(callback_data.arg)
+        await P.set_early(s, user, shop, callback_data.id, pid)
         await s.commit()
         await lot_card(c, s, user, shop.id, callback_data.id, pid)
 
@@ -247,14 +290,14 @@ def make() -> Router:
         b, x = await P.find_lot(s, shop.id, callback_data.id, pid)
         if pressed:
             n = int(pressed)
-            await P.set_cost(s, user, shop, n, source=None if b.sources.get(n) == pid else pid)
+            await P.set_source(s, user, shop, n, pid, pid not in b.sources.get(n, ()))
             await s.commit()
             b = await P.book(s, shop.id)
-        rows = sorted((p for p in b.products.values() if p.id != pid and p.id not in b.sources.values()
-                       and not b.lots_of(p.id, False) or b.sources.get(p.id) == pid), key=lambda p: p.name.casefold())[:60]
+        rows = sorted((p for p in b.products.values() if p.id != pid and not b.is_source(p.id)
+                       and not b.bought(p.id) or pid in b.sources.get(p.id, ())), key=lambda p: p.name.casefold())[:60]
         await show(c, f"📦 <b>{esc(lot_name(b, x))}</b>\n\nШу партияни майдалаб нималар сотасиз? Уларни босиб белгиланг. "
                       "Янги товар бўлса, аввал сотувда ёзинг." + ("" if rows else "\n\nҲали белгилайдиган товар йўқ."), kb(
-            *[[btn(f"{'✅' if b.sources.get(p.id) == pid else '⬜️'} {p.name}", "lpart", shop.id, x.doc_id, f"{pid}-{p.id}")]
+            *[[btn(f"{'✅' if pid in b.sources.get(p.id, ()) else '⬜️'} {p.name}", "lpart", shop.id, x.doc_id, f"{pid}-{p.id}")]
               for p in rows], [btn("⬅️ Тайёр", "lot", shop.id, x.doc_id, str(pid))]))
 
     @r.callback_query(Cb.filter(F.do == "stock"))
@@ -292,23 +335,41 @@ def make() -> Router:
         await s.commit()
         await product_card(m, s, user, shop.id, d["product"])
 
+    @r.callback_query(Cb.filter(F.do == "pold"))
+    async def ask_old(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
+        p = await D.product(s, shop.id, callback_data.id)
+        await state.set_state(Cost.old)
+        await state.set_data({"shop": shop.id, "product": p.id})
+        await show(c, f"📦 {esc(p.name)}\n\nПартия келмасдан олдин сотилганининг 1 {p.unit} таннархи қанча эди? "
+                      "Янги партияга таъсир қилмайди.\nМасалан: 90 000", kb([btn("❌ Бекор қилиш", "prod", shop.id, p.id)]))
+
+    @r.message(Cost.old, F.text)
+    async def old_price(m: Message, s, user, state: FSMContext):
+        d = await state.get_data()
+        shop, _ = await require_member(s, user, d["shop"], Perm.catalog)
+        await P.set_old_cost(s, user, shop, d["product"], parse_money(m.text))
+        await state.clear()
+        await s.commit()
+        await product_card(m, s, user, shop.id, d["product"])
+
     @r.callback_query(Cb.filter(F.do == "psrc"))
     async def source(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         await state.clear()
         shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
         p = await D.product(s, shop.id, callback_data.id)
         if callback_data.arg.isdecimal() and len(callback_data.arg) < 12:
-            await P.set_cost(s, user, shop, p.id, source=int(callback_data.arg))
+            await P.set_source(s, user, shop, p.id, int(callback_data.arg), True)
             await s.commit()
             await product_card(c, s, user, shop.id, p.id)
             return
         b = await P.book(s, shop.id)
         # Faqat o'zi xarid qilingan tovarlar.
         rows = sorted((x for x in b.products.values() if x.id != p.id  and x.id not in b.sources
-                       and b.lots_of(x.id, False)), key=lambda x: x.name.casefold())[:40]
+                       and b.bought(x.id)), key=lambda x: x.name.casefold())[:40]
         head = (f"📦 {esc(p.name)}\n\nУ қайси олинган товардан чиқади?" if rows else
                 f"📦 {esc(p.name)}\n\nҲали бошқа товар хариди йўқ. Аввал «📥 Харид бўлими»да харид ёзинг.")
-        await show(c, head, kb(*[[btn(x.name, "psrc", shop.id, p.id, str(x.id))] for x in rows],
+        await show(c, head, kb(*[[btn(("✅ " if x.id in b.sources.get(p.id, ()) else "") + x.name, "psrc", shop.id, p.id, str(x.id))] for x in rows],
                                [btn("⬅️ Орқага", "prod", shop.id, p.id)]))
 
     @r.callback_query(Cb.filter(F.do == "punit"))

@@ -63,6 +63,10 @@ async def test_whole_bought_parts_sold(t):
     await deal(t, shop, "purchase", "Фермер", "Мол 100 кг 90 000")
     cow = await prod(t, "Мол")
     assert "90 000" in await t.press(MAIN, "psrc", shop, lahm, str(cow))
+    assert await gain(t, shop) == (0, 0, 0, 350_000)  # moldan oldin sotilgan, unga qo'shilmaydi
+    doc = await t.scalar(select(Document.id).where(Document.kind == Kind.purchase))
+    assert "кирмаган" in await t.press(MAIN, "lot", shop, doc, str(cow))
+    assert "куни бошидан" in await t.press(MAIN, "learly", shop, doc, str(cow))
     assert await gain(t, shop) == (300_000, 180_000, 120_000, 50_000)
     await t.press(MAIN, "pcost", shop, bone)
     assert "30 000 сўм" in await t.say(MAIN, "30.000")
@@ -178,5 +182,51 @@ async def test_ten_sacks_total_price(t):
     assert await gain(t, shop) == (7_000_000, 6_000_000, 1_000_000, 700_000)
     assert "кўп сотилган" in await t.press(MAIN, "stock", shop)
     assert not (await lots(t, shop))[0].open
-    await deal(t, shop, "purchase", "База", "ун 10 қоп 500 000")  # kutib turgan sotuv yangi partiyaga o'tadi
-    assert await gain(t, shop) == (7_700_000, 6_500_000, 1_200_000, 0)
+    await deal(t, shop, "purchase", "База", "ун 10 қоп 500 000")  # ortiqcha sotilgan qop yangi partiyaga o'tmaydi
+    assert await gain(t, shop) == (7_000_000, 6_000_000, 1_000_000, 700_000)
+    flour = await prod(t, "ун")
+    await t.press(MAIN, "pold", shop, flour)
+    assert "550 000" in await t.say(MAIN, "550 000")
+    assert await gain(t, shop) == (7_700_000, 6_550_000, 1_150_000, 0)
+
+
+async def test_new_lot_counts_only_its_own_sales(t):
+    """Savdo ketyapti, keyin partiya keldi, keyin ikkinchisi: har birining foydasi alohida."""
+    shop = await shop_of(t)
+    await deal(t, shop, "sale", "Али", "Сон 10 кг 100 000")  # eski qoldiq
+    await deal(t, shop, "purchase", "Фермер", "Мол 1 bosh 2 000 000")
+    son, mol = await prod(t, "Сон"), await prod(t, "Мол")
+    first = await t.scalar(select(Document.id).where(Document.kind == Kind.purchase))
+    await t.press(MAIN, "lpart", shop, first, f"{mol}-{son}")
+    await deal(t, shop, "sale", "Али", "Сон 30 кг 100 000")
+    assert [x.sold // 100 for x in await lots(t, shop)] == [3_000_000]
+    assert await gain(t, shop) == (3_000_000, 2_000_000, 1_000_000, 1_000_000)
+    # Nomi boshqa ikkinchi mol: eski bog'lanish saqlanadi.
+    await deal(t, shop, "purchase", "Фермер", "Буқа 1 дона 2 500 000")
+    buqa = await prod(t, "Буқа")
+    second = await t.scalar(select(Document.id).order_by(Document.id.desc()))
+    await t.press(MAIN, "lpart", shop, second, f"{buqa}-{son}")
+    assert "эскироқ партияси" in await t.press(MAIN, "lot", shop, second, str(buqa))
+    await deal(t, shop, "sale", "Али", "Сон 20 кг 100 000")
+    assert [x.sold // 100 for x in await lots(t, shop)] == [5_000_000, 0]
+    assert "Янгиси келганда" in await t.press(MAIN, "lclose", shop, first, str(mol))
+    await t.press(MAIN, "lclose3", shop, first, f"{mol}-{second}")
+    a, b = await lots(t, shop)
+    assert (a.sold // 100, a.profit // 100, b.sold // 100, b.profit // 100) == (3_000_000, 1_000_000, 2_000_000, -500_000)
+    assert not a.open and b.open
+
+
+async def test_second_lot_of_same_product_asks_to_close(t):
+    shop = await shop_of(t)
+    await deal(t, shop, "purchase", "Фермер", "1 қўй 5 000 000")
+    await t.press(MAIN, "pnew", shop, arg="purchase")
+    await t.say(MAIN, "Бозор")
+    await t.say(MAIN, SKIP)
+    await t.say(MAIN, "1 қўй 6 000 000")
+    assert "Эски партия ҳали очиқ" in await t.press(MAIN, "dsave")
+    sheep = await prod(t, "қўй")
+    old, new = [await t.scalar(select(Document.id).order_by(Document.id).offset(n)) for n in (0, 1)]
+    assert "топилмади" in await t.press(MAIN, "lclose3", shop, new, f"{sheep}-{old}")  # eskisi yangisidan keyin kelmagan
+    for do in ("learly", "lclose3"):
+        assert "рухсатингиз йўқ" in await t.press(STRANGER, do, shop, old, f"{sheep}" + (f"-{new}" if do == "lclose3" else ""))
+    assert "рухсатингиз йўқ" in await t.press(STRANGER, "pold", shop, sheep)

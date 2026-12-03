@@ -1,21 +1,24 @@
 """Partiyalar, sof foyda va tovar qoldig'i.
 
 Har bir xarid (masalan 1 qo'y yoki 10 qop un) - alohida partiya. Sotuv eng eski ochiq partiyadan ketadi.
+- Partiya kelmasdan oldin sotilgani unga qo'shilmaydi, u eski qoldiq.
 - O'lchovi bir xil bo'lsa (kg olib kg sotilsa), tannarx partiyaning bir birlik narxidan.
 - O'lchovi har xil bo'lsa (1 dona qo'y olib kg sotilsa), sotuv avval partiya pulini qoplaydi, ortgani foyda.
 Partiya yopilganda qoplanmay qolgan pul zarar (chiqindi) bo'lib yoziladi.
 Hech narsa saqlanmaydi, har safar hujjatlardan qayta hisoblanadi. Tannarxi noma'lum sotuv foydaga qo'shilmaydi.
 """
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .access import Denied
-from .config import local
+from .config import local, start_of
 from .documents import product
-from .models import Document, Kind, Line, LotClose, Product, ProductCost, ReturnSource, Shop, User
+from .models import (
+    Document, Kind, Line, LotClose, LotEarly, OldStockCost, Product, ProductCost, ProductSource, ReturnSource, Shop, User,
+)
 from .money import fmt_som
 from .shops import audit, lock_shop
 
@@ -36,6 +39,7 @@ class Lot:
     written: int = 0  # yopilganda zarar yozilgan qismi
     parts: dict[int, list[int]] = field(default_factory=dict)  # tovar -> [miqdor, summa]
     closed: bool = False  # qo'lda yopilgan
+    at: datetime | None = None  # xarid yozilgan vaqt
     by_weight: bool = True  # hamma sotuvi o'z o'lchovida
 
     @property
@@ -93,19 +97,39 @@ class Total:
 @dataclass
 class Book:
     products: dict[int, Product]
-    sources: dict[int, int]
+    sources: dict[int, set[int]]
     manual: dict[int, int]
     lots: list[Lot] = field(default_factory=list)
     sold: list[Sold] = field(default_factory=list)
-    waiting: list[Sold] = field(default_factory=list)  # partiyasi hali yozilmagan sotuvlar
+    waiting: list[Sold] = field(default_factory=list)  # partiyasi yo'q paytda sotilgan (eski qoldiq)
+    old_cost: dict[int, int] = field(default_factory=dict)
+    early: set[tuple[int, int]] = field(default_factory=set)
     # Sotuv qaysi partiyalardan ketgani: (hujjat, tovar) -> [partiya, yozuv, qaytarilmagan miqdor]
     taken: dict[tuple[int, int], list[list]] = field(default_factory=dict)
 
-    def root(self, pid: int) -> int:
-        return self.sources.get(pid, pid)
+    def roots(self, pid: int) -> set[int]:
+        return self.sources.get(pid) or {pid}
+
+    def bought(self, pid: int) -> bool:
+        return any(x.product_id == pid for x in self.lots)
+
+    def is_source(self, pid: int) -> bool:
+        return any(pid in x for x in self.sources.values())
+
+    def rivals(self, lot: Lot) -> list[Lot]:
+        """Shu tovarlar chiqadigan boshqa ochiq partiyalar, eskisidan."""
+        kin = {r for pid in self.products for r in self.roots(pid) if lot.product_id in self.roots(pid)}
+        return [x for x in self.lots if x is not lot and x.open and x.product_id in kin | {lot.product_id}]
+
+    def older(self, lot: Lot) -> list[Lot]:
+        return [x for x in self.rivals(lot) if self.lots.index(x) < self.lots.index(lot)]
+
+    def before(self, lot: Lot) -> list[Sold]:
+        """Shu kuni partiyadan oldin yozilgan, partiyasiz qolgan sotuvlar."""
+        return [x for x in self.waiting if x.day == lot.day and lot.product_id in self.roots(x.product_id)]
 
     def lots_of(self, pid: int, only_open: bool = True) -> list[Lot]:
-        return [x for x in self.lots if x.product_id == self.root(pid) and (x.open or not only_open)]
+        return [x for x in self.lots if x.product_id in self.roots(pid) and (x.open or not only_open)]
 
     def unit_cost(self, pid: int) -> int | None:
         """Keyingi sotiladigan 1 birlik tannarxi. O'lchovi har xil partiyada birlik narxi bo'lmaydi."""
@@ -162,10 +186,6 @@ class Book:
 
     def buy(self, lot: Lot) -> None:
         self.lots.append(lot)
-        mine = [x for x in self.waiting if self.root(x.product_id) == lot.product_id]
-        self.waiting = [x for x in self.waiting if self.root(x.product_id) != lot.product_id]
-        for x in mine:  # xariddan oldin yozilgan sotuvlar
-            self.sale(x)
 
     def _back(self, lot: Lot, part: Sold | None, pid: int, qty: int, revenue: int) -> int:
         """Tovar partiyaga qaytdi. Tannarxdan qaytgan qismini beradi."""
@@ -233,8 +253,14 @@ async def book(s: AsyncSession, shop_id: int) -> Book:
     mine = select(Product.id).where(Product.shop_id == shop_id)
     rules = list(await s.scalars(select(ProductCost).where(ProductCost.product_id.in_(mine))))
     closes = list(await s.scalars(select(LotClose).where(LotClose.product_id.in_(mine))))
-    b = Book(goods, {r.product_id: r.source_id for r in rules if r.source_id},
+    b = Book(goods, {r.product_id: {r.source_id} for r in rules if r.source_id},
              {r.product_id: r.price for r in rules if r.price is not None})
+    for r in await s.scalars(select(ProductSource).where(ProductSource.product_id.in_(mine))):
+        b.sources.setdefault(r.product_id, set()).add(r.source_id)
+    b.old_cost = {r.product_id: r.price for r in await s.scalars(
+        select(OldStockCost).where(OldStockCost.product_id.in_(mine)))}
+    b.early = {(r.document_id, r.product_id) for r in await s.scalars(
+        select(LotEarly).where(LotEarly.product_id.in_(mine)))}
     rows = (await s.execute(
         select(Document.id, Document.kind, Document.doc_date, Document.created_at, Document.total,
                Line.product_id, Line.qty, Line.total)
@@ -259,8 +285,8 @@ async def book(s: AsyncSession, shop_id: int) -> Book:
                 lot.qty, lot.left_qty = lot.qty + qty, lot.left_qty + qty
                 lot.cost, lot.left_cost = lot.cost + net, lot.left_cost + net
                 continue
-            lots[doc, pid] = lot = Lot(doc, pid, goods[pid].unit, day, qty, net, qty, net)
-            events.append((day, at, b.buy, (lot,)))
+            lots[doc, pid] = lot = Lot(doc, pid, goods[pid].unit, day, qty, net, qty, net, at=at)
+            events.append((day, datetime.min if (doc, pid) in b.early else at, b.buy, (lot,)))
         elif Kind(kind) == Kind.sale:
             events.append((day, at, b.sale, (Sold(doc, day, pid, qty, net, None, doc),)))
         elif Kind(kind) == Kind.return_in:
@@ -272,6 +298,9 @@ async def book(s: AsyncSession, shop_id: int) -> Book:
         events.append((day, c.at, b.close, (c.document_id, c.product_id, day)))
     for _, _, act, args in sorted(events, key=lambda e: e[:2]):
         act(*args)
+    for x in b.waiting:
+        if x.product_id in b.old_cost:
+            x.cost = (b.old_cost[x.product_id] * x.qty * 2 + 1000) // 2000
     b.sold += b.waiting
     return b
 
@@ -284,12 +313,21 @@ async def find_lot(s: AsyncSession, shop_id: int, doc_id: int, pid: int) -> tupl
     raise Denied("Партия топилмади")
 
 
-async def set_closed(s: AsyncSession, user: User, shop: Shop, doc_id: int, pid: int, closed: bool) -> None:
+async def set_closed(s: AsyncSession, user: User, shop: Shop, doc_id: int, pid: int, closed: bool,
+                     newer: int = 0) -> None:
+    """`newer`: shu xarid kelgan vaqtda tugagan deb yopiladi, oradagi sotuvlar yangisiga o'tadi."""
     await lock_shop(s, shop.id)
     b, lot = await find_lot(s, shop.id, doc_id, pid)
     old = await s.get(LotClose, (doc_id, pid))
     if closed and not old:
-        s.add(LotClose(document_id=doc_id, product_id=pid))
+        extra = {}
+        if newer:
+            new = next((x for x in b.rivals(lot) if x.doc_id == newer and b.lots.index(x) > b.lots.index(lot)), None)
+            if not new:
+                raise Denied("Партия топилмади")
+            same = new.at and local(new.at).date() == new.day and (new.doc_id, new.product_id) not in b.early
+            extra["at"] = new.at if same else start_of(new.day)
+        s.add(LotClose(document_id=doc_id, product_id=pid, **extra))
     elif not closed and old:
         await s.delete(old)
     else:
@@ -299,20 +337,53 @@ async def set_closed(s: AsyncSession, user: User, shop: Shop, doc_id: int, pid: 
     await s.flush()
 
 
-async def set_cost(s: AsyncSession, user: User, shop: Shop, pid: int, price: int | None = None,
-                   source: int | None = None) -> None:
-    """Tannarx qayerdan olinadi: qo'lda narx, boshqa tovar yoki (ikkalasi bo'sh) o'z xaridlari."""
+async def set_early(s: AsyncSession, user: User, shop: Shop, doc_id: int, pid: int) -> None:
+    """Shu kungi oldingi sotuvlarni qo'shish yoki qaytarib olish."""
+    await lock_shop(s, shop.id)
+    b, _ = await find_lot(s, shop.id, doc_id, pid)
+    old = await s.get(LotEarly, (doc_id, pid))
+    if old:
+        await s.delete(old)
+    else:
+        s.add(LotEarly(document_id=doc_id, product_id=pid))
+    audit(s, shop.id, user, f"{b.products[pid].name} партияси: ўша кунги олдинги сотувлар "
+          f"{'олиб ташланди' if old else 'қўшилди'}")
+    await s.flush()
+
+
+async def set_old_cost(s: AsyncSession, user: User, shop: Shop, pid: int, price: int) -> None:
     await lock_shop(s, shop.id)
     p = await product(s, shop.id, pid)
-    text = "ўз харидларидан"
-    if source is not None:
-        src = await product(s, shop.id, source)
-        rules = (await book(s, shop.id)).sources
-        if src.id == p.id or src.id in rules or p.id in rules.values():
-            raise Denied("Бу товарни танлаб бўлмайди")
-        text = f"«{src.name}» харидидан"
-    elif price is not None:
-        text = f"қўлда, {fmt_som(price)}"
-    await s.merge(ProductCost(product_id=p.id, price=price, source_id=source))
-    audit(s, shop.id, user, f"{p.name} таннархи: {text}")
+    await s.merge(OldStockCost(product_id=p.id, price=price))
+    audit(s, shop.id, user, f"{p.name}, эски қолдиқ таннархи: {fmt_som(price)}")
+    await s.flush()
+
+
+async def _forget(s: AsyncSession, pid: int) -> None:
+    await s.execute(delete(ProductSource).where(ProductSource.product_id == pid))
+
+
+async def set_source(s: AsyncSession, user: User, shop: Shop, pid: int, source: int, on: bool) -> None:
+    """Tovar `source` dan chiqadi (yoki endi chiqmaydi). Boshqa manbalari o'z joyida qoladi."""
+    await lock_shop(s, shop.id)
+    p, src = await product(s, shop.id, pid), await product(s, shop.id, source)
+    b = await book(s, shop.id)
+    have = set(b.sources.get(p.id, ()))
+    if on and (src.id == p.id or src.id in b.sources or b.is_source(p.id)):
+        raise Denied("Бу товарни танлаб бўлмайди")
+    have = have | {src.id} if on else have - {src.id}
+    await _forget(s, p.id)
+    await s.merge(ProductCost(product_id=p.id, price=None, source_id=None))
+    s.add_all(ProductSource(product_id=p.id, source_id=x) for x in have)
+    audit(s, shop.id, user, f"{p.name}: «{src.name}» хариди{'дан чиқади' if on else 'дан чиқмайди'}")
+    await s.flush()
+
+
+async def set_cost(s: AsyncSession, user: User, shop: Shop, pid: int, price: int | None = None) -> None:
+    """Tannarx qo'lda yoziladi yoki (bo'sh bo'lsa) tovarning o'z xaridlaridan olinadi."""
+    await lock_shop(s, shop.id)
+    p = await product(s, shop.id, pid)
+    await _forget(s, p.id)
+    await s.merge(ProductCost(product_id=p.id, price=price, source_id=None))
+    audit(s, shop.id, user, f"{p.name} таннархи: " + ("ўз харидларидан" if price is None else f"қўлда, {fmt_som(price)}"))
     await s.flush()

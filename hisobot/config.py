@@ -43,5 +43,10 @@ def today() -> date:
     return datetime.now(_zone.get()).date()
 
 
+def start_of(day: date) -> datetime:
+    """Do'kon mintaqasida kun boshi, UTC da."""
+    return datetime(day.year, day.month, day.day, tzinfo=_zone.get()).astimezone(UTC).replace(tzinfo=None)
+
+
 def local(dt: datetime) -> datetime:
     return dt.replace(tzinfo=UTC).astimezone(_zone.get())
