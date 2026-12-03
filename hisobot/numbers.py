@@ -12,7 +12,8 @@ from .config import today
 from .models import Act, Document, Kind, Partner
 
 PREFIX = {Kind.sale: "SOT", Kind.purchase: "KIR", Kind.pay_in: "TOL", Kind.pay_out: "TOL",
-          Kind.return_in: "QAY", Kind.return_out: "QAY"}
+          Kind.return_in: "QAY", Kind.return_out: "QAY",
+          Kind.debt_up: "QAR", Kind.debt_down: "QAR", Kind.fix_up: "TAZ", Kind.fix_down: "TAZ"}
 
 
 async def _next(s: AsyncSession, table, shop_id: int, prefix: str, year: int) -> str:

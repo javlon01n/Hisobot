@@ -8,7 +8,7 @@ import zipfile
 from decimal import Decimal
 from xml.sax.saxutils import escape
 
-from .documents import PARTNER_NAMES, SHOP_NAMES, stamp
+from .documents import ADJUST, PARTNER_NAMES, SHOP_NAMES, stamp
 from .ledger import SIGN, effect
 from .models import Document, Kind, Partner, Shop
 from .reports import Statement
@@ -122,6 +122,8 @@ def deals(shop: Shop, start, end, docs: list[Document], kinds=tuple(Kind)) -> by
     rows.append([])
     bold = {0, 4}
     for k in kinds:
+        if k in ADJUST and not any(Kind(d.kind) == k for d in docs):
+            continue
         rows.append([SHOP_NAMES[k], None, None, None, None, None, None, None,
                      _som(sum(d.total for d in docs if Kind(d.kind) == k))])
         bold.add(len(rows) - 1)

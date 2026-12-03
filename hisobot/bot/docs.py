@@ -144,6 +144,8 @@ async def notify(bot, s, shop, doc, actor, event: str, old_effect: int = 0) -> b
 async def load(s, user, state: FSMContext):
     d = await state.get_data()
     shop, member = await require_member(s, user, d["shop"], Perm.write)
+    if Kind(d["kind"]) in D.ADJUST:
+        await require_member(s, user, shop.id, Perm.catalog)
     partner = await shop_partner(s, shop.id, d["partner"])
     return d, shop, member, partner
 
@@ -154,14 +156,14 @@ def items_of(d) -> list[D.Item]:
 
 async def draft(event, s, user, state: FSMContext) -> None:
     d, _, _, p = await load(s, user, state)
-    if not d.get("doc") and Kind(d["kind"]) not in D.PAYMENTS and not d["items"]:
+    if not d.get("doc") and Kind(d["kind"]) not in D.MONEY and not d["items"]:
         await pick(event, s, user, state)  # bo'sh ro'yxatda qoladigan joy yo'q: tovar so'raladi
         return
-    await state.set_state(Draft.edit)
+    await state.set_state(Draft.note if Kind(d["kind"]) in D.FIXES and not d["note"] else Draft.edit)
     editing = d.get("doc")
     kind, items = Kind(d["kind"]), items_of(d)
     out = [f"📝 <b>{'Таҳрирлаш: ' if editing else ''}{D.SHOP_NAMES[kind]}</b>\n👤 {esc(p.name)}, {date.fromisoformat(d['day']):%d.%m.%Y}"]
-    if kind in D.PAYMENTS:
+    if kind in D.MONEY:
         out.append(money_line(f"Сумма: {fmt_som(d['amount'])}"))
         total = d["amount"]
     elif items:
@@ -182,13 +184,16 @@ async def draft(event, s, user, state: FSMContext) -> None:
         after = before + ledger.SIGN[kind] * total
         out.append(f"Олдин: {money_line(ledger.balance_for_shop(before))}\n"
                    f"Сақлангач: {money_line(ledger.balance_for_shop(after))}")
-    if kind not in D.PAYMENTS:
+    if kind not in D.MONEY:
         out.append("Яна товар қайтган бўлса, «➕ Яна товар қўшиш»ни босинг." if in_return(d)
                    else f"Яна товар бўлса, шу ерга ёзинг. {EXAMPLE}")
     rows = []
-    if total:
+    reason = kind in D.FIXES and not d["note"]
+    if reason:
+        out.append("Тузатиш сабабини ёзинг. Сабабсиз сақланмайди.")
+    if total and not reason:
         rows.append([btn("💾 Сақлаш", "dsave")])
-    if kind not in D.PAYMENTS:
+    if kind not in D.MONEY:
         rows.append([btn("➕ Яна товар қўшиш" if items else "➕ Товар қўшиш", "dpick")])
         if items and kind == Kind.purchase and items[-1].qty != 1000 and items[-1].total != items[-1].price:
             rows.append([btn(f"🔁 {fmt_money(items[-1].price)} ҳаммасининг нархи", "dtot", arg=str(len(items)))])
@@ -196,10 +201,11 @@ async def draft(event, s, user, state: FSMContext) -> None:
             rows.append([btn("➖ Товарни олиб ташлаш", "ddel")] + (
                 [] if in_return(d) else [btn("🏷 Чегирма", "dask", arg="discount")]))
     else:
-        rows += [[btn(("✅ " if d["note"] == x else "") + y, "dmeth", arg=str(n))]
-                 for n, (x, y) in enumerate(zip(METHODS, METHOD_LABELS))]
+        if kind in D.PAYMENTS:
+            rows += [[btn(("✅ " if d["note"] == x else "") + y, "dmeth", arg=str(n))]
+                     for n, (x, y) in enumerate(zip(METHODS, METHOD_LABELS))]
         rows.append([btn("✏️ Суммани ўзгартириш", "dask", arg="amount")])
-    rows.append([btn("🗒 Изоҳ", "dask", arg="note"), btn("📅 Сана", "dask", arg="day")])
+    rows.append([btn("🗒 Сабаби" if kind in D.FIXES else "🗒 Изоҳ", "dask", arg="note"), btn("📅 Сана", "dask", arg="day")])
     rows.append([btn("Ўзгаришсиз чиқиш", "d", d["shop"], editing) if editing
                  else btn("❌ Сақламасдан чиқиш", "sh", d["shop"])])
     await show(event, "\n\n".join(out), kb(*rows))
@@ -383,6 +389,7 @@ def page_of(cb: Cb) -> int:
 TITLES = {"sale": "📤 Сотув (чиқим)", "purchase": "📥 Харид (кирим)",
           "pay": "💵 Мижоз билан пул", "ret": "↩️ Мижоз товар қайтарди",
           "spay": "💵 Таъминотчи билан пул", "sret": "↩️ Таъминотчига қайтариш"}
+ADJUST = "⚖️ Эски қарз ва тузатиш"
 WHOM = {"purchase": "Кимдан олдингиз?", "sale": "Кимга сотдингиз?", "pay": "Қайси мижоз?", "ret": "Қайси мижоз?",
         "spay": "Қайси таъминотчи?", "sret": "Қайси таъминотчи?"}
 # Har bo'limning o'z amallari va o'z hamkorlari.
@@ -435,6 +442,15 @@ async def begin(event, s, user, state: FSMContext, shop_id: int, partner_id: int
     shop, _ = await require_member(s, user, shop_id, Perm.write)
     p = await shop_partner(s, shop.id, partner_id)
     what = {"ret": "return_in", "sret": "return_out"}.get(what, what)
+    if what == "adj" or what in D.ADJUST:
+        await require_member(s, user, shop.id, Perm.catalog)
+    if what == "adj":
+        await state.clear()
+        await show(event, f"<b>{ADJUST}</b>\n👤 {esc(p.name)}\n\nЭски қарз: ботдан олдинги қарзни ёзиш.\n\n"
+                          "Тузатиш: ҳисобдаги хатони тўғрилаш, сабаби ёзилади.", kb(
+            *[[btn(D.SHOP_NAMES[k], "dnew", shop.id, p.id, k)] for k in D.ADJUST],
+            [btn("⬅️ Орқага", "p", shop.id, p.id)]))
+        return
     if what in ("pay", "spay"):
         kinds = D.PAYMENTS
         if what[0] == "s":
@@ -451,9 +467,13 @@ async def begin(event, s, user, state: FSMContext, shop_id: int, partner_id: int
     await state.set_data({
         "shop": shop.id, "partner": p.id, "kind": kind.value, "key": uuid4().hex, "items": [],
         "amount": 0, "discount": "", "note": "", "day": today().isoformat()})
-    if kind in D.PAYMENTS:
+    if kind in D.MONEY:
         await state.set_state(Draft.amount)
-        await show(event, f"<b>{D.SHOP_NAMES[kind]}</b>\n👤 {esc(p.name)}\n\nҚанча пул? Суммани ёзинг.\nМасалан: 140000",
+        opening = (f"\n\n⚠️ Бу ҳамкорда эски қарз аввал ёзилган: {ledger.balance_for_shop(p.opening)}. "
+                   "Уни қайта ёзманг." if kind in D.DEBTS and p.opening else "")
+        hint = "Сумма ва сабабини ёзинг.\nМасалан: 50000 нотўғри ёзилган" if kind in D.FIXES else (
+            "Қанча? Суммани ёзинг.\nМасалан: 140000" if kind in D.DEBTS else "Қанча пул? Суммани ёзинг.\nМасалан: 140000")
+        await show(event, f"<b>{D.SHOP_NAMES[kind]}</b>\n👤 {esc(p.name)}\n\n{hint}{opening}",
                    kb([btn("Бекор қилиш", "p", shop.id, p.id)]))
     elif quick:
         await state.set_state(Draft.edit)
@@ -487,10 +507,13 @@ async def after_save(event, s, shop, doc, balance: int, tail: str) -> None:
     what = kind.value if kind in (Kind.sale, Kind.purchase) else "pay" if kind in D.PAYMENTS else "ret"
     if kind in sides.KINDS[sides.SUPPLIER] and what in ("pay", "ret"):
         what = f"s{what}"
-    side = SECTION[what]
+    if kind in D.ADJUST:
+        what, side = "", await sides.side_of(s, p)
+    else:
+        side = SECTION[what]
     await show(event, f"✅ <b>Сақланди</b>\n\n{doc_text(doc, shop.name, False)}\n\n"
                       f"{money_line(ledger.balance_for_shop(balance))}{tail}{ask}",
-               kb(*rows, invite, *[[x] for x in lots], [btn(f"➕ Яна: {TITLES[what][2:].strip()}", "go", shop.id, arg=what)] if not rows else [],
+               kb(*rows, invite, *[[x] for x in lots], [btn(f"➕ Яна: {TITLES[what][2:].strip() if what else ''}", "go", shop.id, arg=what)] if what and not rows else [],
                   [btn("📥 PDF", "dpdf", shop.id, doc.id)] if not rows else [],
                   [btn("👤 Ҳамкор ҳисоби", "p", shop.id, doc.partner_id)],
                   [home_btn(shop.id, side)]))
@@ -624,7 +647,7 @@ def make() -> Router:
     async def more(m: Message, s, user, state: FSMContext):
         """Yozuv ekranida yozilgan matn: yana tovar yoki yangi summa."""
         d = await state.get_data()
-        if Kind(d["kind"]) in D.PAYMENTS:
+        if Kind(d["kind"]) in D.MONEY:
             await amount(m, s, user, state)
         elif in_return(d):
             await pick_return(m, s, user, state, find=m.text.strip()[:60])
@@ -935,7 +958,7 @@ def make() -> Router:
         await state.set_data({
             "shop": shop.id, "partner": doc.partner_id, "kind": Kind(doc.kind).value, "doc": doc.id,
             "seen": D.fingerprint(doc), "day": doc.doc_date.isoformat(), "note": doc.note or "",
-            "amount": doc.total if Kind(doc.kind) in D.PAYMENTS else 0,
+            "amount": doc.total if Kind(doc.kind) in D.MONEY else 0,
             "discount": fmt_money(doc.discount) if doc.discount else "",
             "items": [asdict(D.Item(x.product_id, x.name, x.unit, x.qty, x.price, x.total, links.get(n, 0)))
                       for n, x in enumerate(doc.lines)], "free": not links})

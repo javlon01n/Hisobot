@@ -17,7 +17,7 @@ from ..shops import (
     remove_member, rename_member, rename_partner, set_opening, set_partner_phone,
 )
 from . import phone
-from .docs import ACTIONS, LIST, NEW, PEOPLE, SECTION, TITLES, begin, home_btn, list_text, offer
+from .docs import ACTIONS, ADJUST, LIST, NEW, PEOPLE, SECTION, TITLES, begin, home_btn, list_text, offer
 from .ui import PAGE, Cb, amount, btn, esc, invite_text, kb, share, show
 
 
@@ -152,6 +152,7 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
         invite,
         [btn("🧾 Ҳамма ёзувлар", "dl", shop.id, p.id)],
         [btn("📊 Далолатнома: PDF, Excel", "ak", shop.id, p.id)],
+        [btn(ADJUST, "dnew", shop.id, p.id, "adj")] if can_write(shop) and Perm.catalog in ROLE_PERMS[Role(m.role)] else [],
         [btn("✏️ Исми, рақами, тури, эски қарзи", "pinfo", shop.id, p.id)]
         if can_write(shop) and Perm.catalog in ROLE_PERMS[Role(m.role)] else [],
         [btn(PEOPLE[section], "pl", shop.id, arg=section)], [home_btn(shop.id, section)]))
@@ -306,7 +307,8 @@ def make() -> Router:
             [btn("✏️ Исмини ўзгартириш", "pname", shop.id, p.id)],
             [btn("📱 Рақамини ёзиш", "pphone", shop.id, p.id)],
             [btn("🏷 Турини ўзгартириш", "ptype", shop.id, p.id)],
-            [btn("💰 Эски қарзини ёзиш", "popen", shop.id, p.id)],
+            [btn("💰 Эски қарзини ўзгартириш", "popen", shop.id, p.id)] if p.opening
+            else [btn("💰 Эски қарзини ёзиш", "dnew", shop.id, p.id, "adj")],
             [btn("⬅️ Орқага", "p", shop.id, p.id)]))
 
     @r.callback_query(Cb.filter(F.do == "ptype"))

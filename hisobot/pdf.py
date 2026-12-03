@@ -7,7 +7,7 @@ from fpdf import FPDF
 from fpdf.fonts import FontFace
 
 from .config import local, now
-from .documents import PARTNER_NAMES, SHOP_NAMES, stamp
+from .documents import ADJUST, PARTNER_NAMES, SHOP_NAMES, stamp
 from .ledger import balance_for_shop, effect
 from .models import Document, Kind, Partner, Shop
 from .money import fmt_money, fmt_qty, fmt_som
@@ -91,7 +91,7 @@ def invoice(shop: Shop, doc: Document, before: int | None = None, after: int | N
             for_partner: bool = False) -> bytes:
     p = Page(shop)
     names = PARTNER_NAMES if for_partner else SHOP_NAMES
-    p.text("B", 15, f"Ҳисоб-фактура {doc.number}", "C")
+    p.text("B", 15, f"{'Ҳисоб-фактура' if doc.lines else 'Ҳужжат'} {doc.number}", "C")
     p.text("", 10, stamp(doc), "C")
     if doc.edited_at:
         p.text("", 9, f"Таҳрирланган: {local(doc.edited_at):%d.%m.%Y %H:%M}", "C")
@@ -176,6 +176,8 @@ def deals(shop: Shop, start, end, docs: list[Document], kinds=tuple(Kind)) -> by
             text += f"\nИзоҳ: {d.note}"
         rows.append(([stamp(d, "\n"), text, d.partner.name, fmt_money(d.total)], None))
     for k in kinds:
+        if k in ADJUST and not any(Kind(d.kind) == k for d in docs):
+            continue
         name = SHOP_NAMES[k]
         rows.append(([(f"Жами: {name}", 3), fmt_money(sum(d.total for d in docs if Kind(d.kind) == k))], BOLD))
     p.grid((22, 72, 30, 30), ("LEFT", "LEFT", "LEFT", "RIGHT"), rows)

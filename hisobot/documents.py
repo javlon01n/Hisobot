@@ -18,13 +18,21 @@ SHOP_NAMES = {
     Kind.purchase: "Харид (кирим)", Kind.sale: "Сотув (чиқим)",
     Kind.pay_out: "Тўлов: пул бердим", Kind.pay_in: "Тўлов: пул олдим",
     Kind.return_out: "Қайтариш: мен қайтардим", Kind.return_in: "Қайтариш: менга қайтарди",
+    Kind.debt_up: "Эски қарз: у қарздор", Kind.debt_down: "Эски қарз: мен қарздорман",
+    Kind.fix_up: "Тузатиш: у кўпроқ қарздор", Kind.fix_down: "Тузатиш: у камроқ қарздор",
 }
 PARTNER_NAMES = {
     Kind.purchase: "Сиздан олинди", Kind.sale: "Сизга сотилди",
     Kind.pay_out: "Сизга пул тўланди", Kind.pay_in: "Сиз пул тўладингиз",
     Kind.return_out: "Сизга қайтарилди", Kind.return_in: "Сиз қайтардингиз",
+    Kind.debt_up: "Эски қарзингиз", Kind.debt_down: "Сизга эски қарзимиз",
+    Kind.fix_up: "Тузатиш: қарзингиз кўпайди", Kind.fix_down: "Тузатиш: қарзингиз камайди",
 }
 PAYMENTS = (Kind.pay_in, Kind.pay_out)
+DEBTS = (Kind.debt_up, Kind.debt_down)
+FIXES = (Kind.fix_up, Kind.fix_down)
+ADJUST = DEBTS + FIXES  # faqat admin yozadi
+MONEY = PAYMENTS + ADJUST  # tovarsiz, faqat summa
 MAX_LINES = 50
 
 
@@ -79,9 +87,9 @@ def _lines(items) -> list[Line]:
 
 async def _check(s: AsyncSession, shop_id: int, kind: Kind, items, amount: int, discount: str) -> tuple[int, int]:
     """Yozish va tahrirlash uchun umumiy tekshiruv: chegirma va yakuniy jami."""
-    if kind in PAYMENTS:
+    if kind in MONEY:
         if items or amount <= 0:
-            raise InputError("Тўлов суммасини ёзинг")
+            raise InputError("Суммани ёзинг")
         off, total = 0, amount
     else:
         if not items:
@@ -94,6 +102,11 @@ async def _check(s: AsyncSession, shop_id: int, kind: Kind, items, amount: int, 
             raise Denied("Товар топилмади")
         _, off, total = totals(items, discount)
     return off, total
+
+
+def need_reason(kind: Kind, note: str | None) -> None:
+    if kind in FIXES and not (note or "").strip():
+        raise InputError("Тузатиш сабабини ёзинг")
 
 
 async def create(
@@ -110,6 +123,7 @@ async def create(
         if old.shop_id != shop.id:
             raise Denied("Ҳужжат топилмади")
         return old, False
+    need_reason(kind, note)
     off, total = await _check(s, shop.id, kind, items, amount, discount)
     await returns.check(s, partner, kind, items)
     day = day or today()
@@ -155,6 +169,7 @@ async def update(
         raise Denied("Бу ҳужжатни таҳрирлай олмайсиз")
     if fingerprint(doc) != seen:
         raise InputError("Ҳужжат бу орада ўзгарган. Уни қайта очинг.")
+    need_reason(Kind(doc.kind), note)
     off, total = await _check(s, shop.id, Kind(doc.kind), items, amount, discount)
     await returns.check(s, doc.partner, Kind(doc.kind), items, doc.id)
     await returns.guard(s, doc, items)

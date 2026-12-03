@@ -99,7 +99,7 @@ async def report(event, s, user, shop_id: int, code: str, n: int = 0) -> None:
     start, end = R.period(code)
     t = await R.turnover(s, shop.id, start, end)
     out = [f"📈 <b>{REPORTS[side]}</b>\n{esc(shop.name)}\n{start:%d.%m.%Y} – {end:%d.%m.%Y}",
-           "\n\n".join(f"{D.SHOP_NAMES[k]}:\n<b>{fmt_som(v)}</b>" for k, v in t.items() if k in kinds)]
+           "\n\n".join(f"{D.SHOP_NAMES[k]}:\n<b>{fmt_som(v)}</b>" for k, v in t.items() if k in kinds and (v or k not in D.ADJUST))]
     for kind, title in ((Kind.sale, "Нима сотилди"), (Kind.purchase, "Нима олинди")):
         if kind not in kinds:
             continue

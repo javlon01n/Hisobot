@@ -20,6 +20,11 @@ class Kind(StrEnum):
     pay_out = "pay_out"
     return_in = "return_in"
     return_out = "return_out"
+    # Pulsiz va tovarsiz yozuvlar: eski qarz va hisobni tuzatish.
+    debt_up = "debt_up"
+    debt_down = "debt_down"
+    fix_up = "fix_up"
+    fix_down = "fix_down"
 
 
 class Base(DeclarativeBase):

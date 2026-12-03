@@ -17,6 +17,10 @@ SIGN = {
     Kind.pay_in: -1,
     Kind.return_out: 1,
     Kind.return_in: -1,
+    Kind.debt_up: 1,
+    Kind.debt_down: -1,
+    Kind.fix_up: 1,
+    Kind.fix_down: -1,
 }
 PLUS = [k for k, v in SIGN.items() if v > 0]
 
