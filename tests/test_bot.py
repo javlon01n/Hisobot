@@ -282,6 +282,8 @@ async def test_start_always_returns_home(t):
     """Yarim qolgan savoldan keyin /start bosh sahifani ochadi, summa deb o'qilmaydi."""
     shop = await open_shop(t)
     before = await t.scalar(select(Shop.paid_until))
+    ask = await t.press(OWNER, "opay", shop)
+    assert "Обуна тўлови" in ask and "Гўшт" in ask and "Ҳамкорлар" in ask
     for do in ("opay", "oswap"):
         await t.press(OWNER, do, shop)
         assert "Платформа" in await t.say(OWNER, "/start")
