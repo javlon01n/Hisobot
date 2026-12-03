@@ -86,12 +86,13 @@ async def show(event: Message | CallbackQuery, text: str, markup=None) -> None:
     await event.answer()
 
 
-def page_row(do: str, shop: int, page: int, total: int, size: int = PAGE) -> list[InlineKeyboardButton]:
+def page_row(do: str, shop: int, page: int, total: int, size: int = PAGE,
+             arg: str = "") -> list[InlineKeyboardButton]:
     row = []
     if page > 0:
-        row.append(btn("◀️", do, shop, page - 1))
+        row.append(btn("◀️", do, shop, page - 1, arg))
     if (page + 1) * size < total:
-        row.append(btn("▶️", do, shop, page + 1))
+        row.append(btn("▶️", do, shop, page + 1, arg))
     return row
 
 

@@ -161,7 +161,7 @@ def akt(shop: Shop, partner: Partner, st: Statement) -> bytes:
     return p.done()
 
 
-def deals(shop: Shop, start, end, docs: list[Document]) -> bytes:
+def deals(shop: Shop, start, end, docs: list[Document], kinds=tuple(Kind)) -> bytes:
     """Do'konning davrdagi hamma savdosi."""
     p = Page(shop)
     p.text("B", 15, "Савдо ҳисоботи", "C")
@@ -175,7 +175,8 @@ def deals(shop: Shop, start, end, docs: list[Document]) -> bytes:
         if d.note:
             text += f"\nИзоҳ: {d.note}"
         rows.append(([stamp(d, "\n"), text, d.partner.name, fmt_money(d.total)], None))
-    for k, name in SHOP_NAMES.items():
+    for k in kinds:
+        name = SHOP_NAMES[k]
         rows.append(([(f"Жами: {name}", 3), fmt_money(sum(d.total for d in docs if Kind(d.kind) == k))], BOLD))
     p.grid((22, 72, 30, 30), ("LEFT", "LEFT", "LEFT", "RIGHT"), rows)
     return p.done()

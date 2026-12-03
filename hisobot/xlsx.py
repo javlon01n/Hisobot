@@ -111,7 +111,7 @@ def statement(shop: Shop, partner: Partner, st: Statement, for_partner: bool) ->
     return book(rows, WIDTHS + [16, 18], bold)
 
 
-def deals(shop: Shop, start, end, docs: list[Document]) -> bytes:
+def deals(shop: Shop, start, end, docs: list[Document], kinds=tuple(Kind)) -> bytes:
     """Do'konning davrdagi hamma savdosi."""
     rows = [["Савдо ҳисоботи"], ["Дўкон", shop.name], ["Давр", f"{start:%d.%m.%Y} – {end:%d.%m.%Y}"], [],
             DEAL + ["Ҳамкор"]]
@@ -121,7 +121,7 @@ def deals(shop: Shop, start, end, docs: list[Document]) -> bytes:
         rows += part
     rows.append([])
     bold = {0, 4}
-    for k in SIGN:
+    for k in kinds:
         rows.append([SHOP_NAMES[k], None, None, None, None, None, None, None,
                      _som(sum(d.total for d in docs if Kind(d.kind) == k))])
         bold.add(len(rows) - 1)

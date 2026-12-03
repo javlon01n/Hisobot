@@ -2,7 +2,7 @@
 from sqlalchemy import func, select
 
 from hisobot.bot.phone import SKIP
-from hisobot.models import Document, Kind, Line, Partner, Product
+from hisobot.models import Document, Kind, Line, Partner, PartnerSide, Product
 from test_bot import CLIENT, HELPER, MAIN, PHONES, STRANGER, open_shop, t  # noqa: F401
 from test_docs import add_helper, ready
 
@@ -29,9 +29,12 @@ async def test_partner_survives_start(t):
     await t.press(MAIN, "pnew", shop, arg="sale")
     assert "телефон рақамини" in await t.say(MAIN, "Сардор")
     await t.say(MAIN, "/start")
-    for what in ("sale", "purchase", "pay", "ret"):
+    for what in ("sale", "pay", "ret"):
         await t.press(MAIN, "go", shop, arg=what)
         assert "Сардор" in buttons(t)
+    for what in ("purchase", "spay", "sret"):  # mijoz xarid bo'limida ko'rinmaydi
+        assert "таъминотчи йўқ" in await t.press(MAIN, "go", shop, arg=what)
+        assert "Сардор" not in buttons(t)
     assert "Сардор" in await t.press(MAIN, "pl", shop)
 
 
@@ -183,7 +186,9 @@ async def test_no_dead_ends(t):
                        ("pname", pid, ""), ("popen", pid, ""), ("all", 0, ""), ("dl", pid, ""), ("d", doc, ""),
                        ("dcan", doc, ""), ("dpart", doc, ""), ("rep", 0, "day"), ("rep", 0, "week"), ("debt", 0, ""),
                        ("ml", 0, ""), ("set", 0, ""), ("hist", 0, ""), ("ak", pid, ""), ("go", 0, "sale"),
-                       ("go", 0, "purchase"), ("go", 0, "pay"), ("go", 0, "ret"), ("dnew", pid, "sale"),
+                       ("go", 0, "purchase"), ("go", 0, "pay"), ("go", 0, "ret"), ("go", 0, "spay"), ("go", 0, "sret"), ("buy", 0, ""),
+                       ("pl", 0, "s"), ("pl", 0, "sd"), ("pl", 0, "c"), ("all", 0, "s"), ("rep", 2, "day"), ("debt", 2, ""),
+                       ("ptype", pid, ""), ("dnew", pid, "sale"),
                        ("dnew", pid, "pay"), ("dnew", pid, "ret"), ("dnew", pid, "pay_in"), ("pnew", 0, "sale")):
         await t.press(MAIN, do, shop, i, arg)
         assert buttons(t), do
@@ -237,3 +242,44 @@ async def test_partners_stand_apart(t):
     for do, arg in (("debt", ""), ("rep", "day"), ("all", ""), ("set", "")):
         await t.press(MAIN, do, shop, arg=arg)
         assert "сотувми ёки харидми" in await t.say(MAIN, "Mol bo‘yin 5kg 135 000")
+
+
+async def test_purchase_has_its_own_section(t):
+    """Mijozlar va ta'minotchilar alohida: ro'yxat, qarz, yozuv va hisobot aralashmaydi."""
+    shop = await shop_of(t)
+    for name, what, line in (("Мижоз Али", "sale", "Гўшт 1 кг 100 000"), ("Фермер Вали", "purchase", "Мол 2 кг 80 000")):
+        await t.press(MAIN, "pnew", shop, arg=what)
+        await t.say(MAIN, name)
+        await t.say(MAIN, SKIP)
+        await t.say(MAIN, line)
+        await t.press(MAIN, "dsave")
+    for buy, own, other in ((False, "Али", "Вали"), (True, "Вали", "Али")):
+        side, n = ("s", 2) if buy else ("c", 1)
+        for do, i, arg in (("buy" if buy else "sh", 0, ""), ("pl", 0, side), ("pl", 0, side + "d"), ("all", 0, side),
+                           ("rep", n, "day"), ("debt", n, "")):
+            out = await t.press(MAIN, do, shop, i, arg)
+            assert own in out and other not in out, (do, arg)
+    assert "Мен қарздорман: 160 000 сўм" in await t.press(MAIN, "buy", shop)
+    both = await t.press(MAIN, "rep", shop, 0, "day")
+    assert "Али" in both and "Вали" in both
+    # Eski, turi yozilmagan hamkorniki hujjatidan bilinadi.
+    async with t.sessions() as s:
+        for x in await s.scalars(select(PartnerSide)):
+            await s.delete(x)
+        await s.commit()
+    assert "Вали" not in await t.press(MAIN, "pl", shop, arg="c")
+    pid = await t.scalar(select(Partner.id).where(Partner.name == "Мижоз Али"))
+    assert "Мижоз (сотаман)" in await t.press(MAIN, "p", shop, pid)
+    assert "Иккаласи ҳам" in await t.press(MAIN, "ptype", shop, pid, "b")
+    out = await t.press(MAIN, "pl", shop, arg="s")
+    assert "Али" in out and "Вали" in out
+    # Qarzi ikki bo'limda ikki marta sanalmaydi.
+    assert "Али" not in await t.press(MAIN, "buy", shop)
+    assert "йўқ" in await t.press(MAIN, "ptype", shop, pid, "z")
+    assert "рухсатингиз йўқ" in await t.press(STRANGER, "ptype", shop, pid, "s")
+    assert "рухсатингиз йўқ" in await t.press(STRANGER, "buy", shop)
+    # Ikkinchi bo'limda shu nom bilan qo'shilsa, yangi hamkor ochilmaydi.
+    await t.press(MAIN, "pnew", shop, arg="c")
+    await t.say(MAIN, "Фермер Вали")
+    assert "Иккаласи ҳам" in await t.say(MAIN, SKIP)
+    assert await t.scalar(select(func.count(Partner.id))) == 2

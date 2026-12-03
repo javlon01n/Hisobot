@@ -5,7 +5,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from .. import documents as D
-from .. import ledger
+from .. import ledger, sides
 from .. import reports as R
 from ..access import ROLE_PERMS, Perm, in_grace, can_write, require_member, shop_partner
 from ..models import Kind, Role
@@ -16,7 +16,7 @@ from ..shops import (
     remove_member, rename_member, rename_partner, set_opening, set_partner_phone,
 )
 from . import phone
-from .docs import LIST, TITLES, begin, list_text, offer
+from .docs import ACTIONS, LIST, NEW, PEOPLE, SECTION, TITLES, begin, home_btn, list_text, offer
 from .ui import PAGE, Cb, amount, btn, esc, invite_text, kb, share, show
 
 
@@ -38,25 +38,31 @@ class Add(StatesGroup):
     m_role = State()
 
 
+CARD = {"pay": "💵 Пул олдим / бердим", "spay": "💵 Пул бердим / олдим",
+        "ret": "↩️ Товар қайтариш", "sret": "↩️ Товар қайтариш"}
+
+
 def mark(b: int) -> str:
     return "⚪️" if b == 0 else ("🟢" if b > 0 else "🔴")
 
 
-async def panel(event, s, user, shop_id: int) -> None:
+async def panel(event, s, user, shop_id: int, side: str = sides.CUSTOMER) -> None:
+    """Bosh sahifa sotuv uchun, xaridning alohida oynasi bor."""
     shop, m = await require_member(s, user, shop_id)
-    perms = ROLE_PERMS[Role(m.role)]
-    text = f"🏪 <b>{esc(shop.name)}</b>\n{ROLE_NAMES[Role(m.role)]}"
+    perms, buy = ROLE_PERMS[Role(m.role)], side == sides.SUPPLIER
+    text = f"📥 <b>Харид бўлими</b>\n{esc(shop.name)}" if buy else f"🏪 <b>{esc(shop.name)}</b>\n{ROLE_NAMES[Role(m.role)]}"
     if Perm.reports in perms:
         for title, code in (("Бугун", "day"), ("Бу ой", "month")):
             t = await R.turnover(s, shop.id, *R.period(code))
-            text += (f"\n\n📅 <b>{title}</b>\nСотув: <b>{fmt_money(t[Kind.sale])}</b>\n"
-                     f"Харид: <b>{fmt_money(t[Kind.purchase])}</b>\n"
-                     f"Пул олдим: <b>{fmt_money(t[Kind.pay_in])}</b>\n"
-                     f"Пул бердим: <b>{fmt_money(t[Kind.pay_out])}</b>")
-        rows = await ledger.shop_balances(s, shop.id)
-        text += (f"\n\n🟢 Менга қарздор:\n<b>{fmt_som(sum(b for _, b in rows if b > 0))}</b>"
-                 f"\n\n🔴 Мен қарздорман:\n<b>{fmt_som(-sum(b for _, b in rows if b < 0))}</b>")
-        top = sorted((x for x in rows if x[1]), key=lambda x: -abs(x[1]))[:5]
+            text += f"\n\n📅 <b>{title}</b>\n" + (
+                f"Харид: <b>{fmt_money(t[Kind.purchase])}</b>\nПул бердим: <b>{fmt_money(t[Kind.pay_out])}</b>" if buy else
+                f"Сотув: <b>{fmt_money(t[Kind.sale])}</b>\nПул олдим: <b>{fmt_money(t[Kind.pay_in])}</b>")
+        rows = sides.owing(await ledger.shop_balances(s, shop.id), await sides.sides(s, shop.id), side)
+        for title, sign in (("🟢 Менга қарздор", 1), ("🔴 Мен қарздорман", -1))[::-1 if buy else 1]:
+            total = sum(b * sign for _, b in rows if b * sign > 0)
+            if total or (sign < 0) == buy:
+                text += f"\n\n{title}:\n<b>{fmt_som(total)}</b>"
+        top = sorted(rows, key=lambda x: -abs(x[1]))[:5]
         if top:
             text += "\n\n👥 <b>Энг катта қарзлар</b>\n\n" + "\n\n".join(
                 f"{mark(b)} {esc(p.name)}\n<b>{fmt_money(abs(b))}</b>" for p, b in top)
@@ -67,21 +73,28 @@ async def panel(event, s, user, shop_id: int) -> None:
     if can_write(shop):
         text += "\n\n✍️ Тез ёзиш учун шу ерга ёзинг: <b>Гўшт 2 кг 145000</b>"
     await show(event, text, kb(
-        *([[btn(t, "go", shop.id, arg=k)] for k, t in TITLES.items()] if can_write(shop) else []),
-        [btn("👥 Ҳамкорлар ва қарзлар", "pl", shop.id)],
-        [btn("🧾 Охирги ёзувлар", "all", shop.id)],
-        [btn("📈 Ҳисобот", "rep", shop.id, arg="month")] if Perm.reports in perms else [],
-        [btn("🔑 Админлар", "ml", shop.id)] if Perm.manage in perms else [],
-        [btn("⚙️ Созламалар", "set", shop.id)] if Perm.manage in perms else [],
-        [btn("🏠 Бош саҳифа", "home")],
+        *([[btn(TITLES[k], "go", shop.id, arg=k)] for k in ACTIONS[side]] if can_write(shop) else []),
+        [btn(f"{PEOPLE[side]} ва қарзлар", "pl", shop.id, arg=side)],
+        [btn("🧾 Харид ёзувлари" if buy else "🧾 Сотув ёзувлари", "all", shop.id, arg=side)],
+        [btn("📈 Харид ҳисоботи" if buy else "📈 Сотув ҳисоботи", "rep", shop.id, 2 if buy else 1, "month")]
+        if Perm.reports in perms else [],
+        *([[btn("🏠 Сотув, бош саҳифа", "sh", shop.id)]] if buy else [
+            [btn("📥 Харид бўлими", "buy", shop.id)],
+            [btn("🔑 Админлар", "ml", shop.id)] if Perm.manage in perms else [],
+            [btn("⚙️ Созламалар", "set", shop.id)] if Perm.manage in perms else [],
+            [btn("🏠 Бош саҳифа", "home")]]),
     ))
 
 
 async def partner_list(event, s, user, shop_id: int, page: int = 0, only: str = "", find: str = "") -> None:
+    """`only`: bo'lim (c yoki s), oxirida d bo'lsa faqat qarzi borlar."""
     shop, m = await require_member(s, user, shop_id)
-    rows = await ledger.shop_balances(s, shop.id)
-    if only == "debt":
-        rows = sorted((x for x in rows if x[1]), key=lambda x: -abs(x[1]))
+    side = only[:1] if only[:1] in ACTIONS else ""
+    debt = only in ("debt", f"{side}d")
+    where = await sides.sides(s, shop.id)
+    rows = sides.members(await ledger.shop_balances(s, shop.id), where, side)
+    if debt:
+        rows = sorted(sides.owing(rows, where, side), key=lambda x: -abs(x[1]))
     if find:
         rows = [x for x in rows if find.casefold() in x[0].name.casefold()]
     buttons, lines = [], []
@@ -90,13 +103,15 @@ async def partner_list(event, s, user, shop_id: int, page: int = 0, only: str = 
         lines.append(f"{mark(b)} {esc(p.name)}\n<b>{fmt_som(abs(b))}</b>")
     nav = [btn(t, "pl", shop.id, n, only) for t, n, ok in (
         ("◀️", page - 1, page > 0), ("▶️", page + 1, (page + 1) * PAGE < len(rows))) if ok]
-    body = "\n\n".join(lines) or ("Топилмади." if find or only else "Ҳали ҳамкор йўқ.")
-    await show(event, f"👥 <b>Ҳамкорлар</b> ({len(rows)})\n🟢 у қарздор, 🔴 мен қарздорман\n"
+    body = "\n\n".join(lines) or ("Топилмади." if find or debt else "Ҳали ҳеч ким йўқ.")
+    title, name = PEOPLE[side].split(" ", 1)
+    await show(event, f"{title} <b>{name}</b> ({len(rows)})\n🟢 у қарздор, 🔴 мен қарздорман\n"
                       f"Қидириш учун исмини ёзинг.\n\n{body}", kb(
         *buttons, nav,
-        [btn("📋 Ҳаммаси", "pl", shop.id)] if only or find else [btn("💰 Фақат қарзи борлар", "pl", shop.id, arg="debt")],
-        [btn("➕ Янги ҳамкор", "pnew", shop.id)] if Perm.catalog in ROLE_PERMS[Role(m.role)] else [],
-        [btn("🏠 Бош саҳифа", "sh", shop.id)],
+        [btn("📋 Ҳаммаси", "pl", shop.id, arg=side)] if debt or find
+        else [btn("💰 Фақат қарзи борлар", "pl", shop.id, arg=f"{side}d" if side else "debt")],
+        [btn(NEW[side], "pnew", shop.id, arg=side)] if Perm.catalog in ROLE_PERMS[Role(m.role)] else [],
+        [home_btn(shop.id, side)],
     ))
 
 
@@ -113,20 +128,23 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
         me = await event.bot.me()
         status = f"📱 {p.phone}, ҳали ботга кирмаган"
         invite = [share("📨 Ҳамкорга ҳавола юбориш", me.username, "p", f"{shop.name}: ҳисобингизни шу ботда кўринг")]
-    text = f"👤 <b>{esc(p.name)}</b>\n{status}\n\n{amount(ledger.balance_for_shop(b))}"
+    side = await sides.side_of(s, p)
+    section = "" if side == sides.BOTH else side
+    todo = ACTIONS.get(section) or ("sale", "purchase", "pay", "ret")
+    text = f"👤 <b>{esc(p.name)}</b>\n🏷 {sides.NAMES[side]}\n{status}\n\n{amount(ledger.balance_for_shop(b))}"
     if b:
         text += f"\n<i>{words(b)}</i>"
     docs, _ = await D.listing(s, p, 0, LIST)
     if docs:
         text += "\n\n🧾 <b>Охирги ёзувлар</b>" + list_text(docs, D.SHOP_NAMES)
     await show(event, text, kb(
-        *([[btn(t, "dnew", shop.id, p.id, k)] for k, t in TITLES.items()] if can_write(shop) else []),
+        *([[btn(CARD.get(k) or TITLES[k], "dnew", shop.id, p.id, k)] for k in todo] if can_write(shop) else []),
         invite,
         [btn("🧾 Ҳамма ёзувлар", "dl", shop.id, p.id)],
         [btn("📊 Далолатнома: PDF, Excel", "ak", shop.id, p.id)],
-        [btn("✏️ Исми, рақами, эски қарзи", "pinfo", shop.id, p.id)]
+        [btn("✏️ Исми, рақами, тури, эски қарзи", "pinfo", shop.id, p.id)]
         if can_write(shop) and Perm.catalog in ROLE_PERMS[Role(m.role)] else [],
-        [btn("👥 Ҳамкорлар", "pl", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
+        [btn(PEOPLE[section], "pl", shop.id, arg=section)], [home_btn(shop.id, section)]))
 
 
 async def member_list(event, s, user, shop_id: int) -> None:
@@ -172,10 +190,15 @@ def make() -> Router:
         await state.clear()
         await panel(c, s, user, callback_data.shop)
 
+    @r.callback_query(Cb.filter(F.do == "buy"))
+    async def open_buy(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        await state.clear()
+        await panel(c, s, user, callback_data.shop, sides.SUPPLIER)
+
     @r.callback_query(Cb.filter(F.do == "pl"))
     async def partners(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         await state.set_state(Add.p_find)
-        await state.set_data({"shop": callback_data.shop})
+        await state.set_data({"shop": callback_data.shop, "only": callback_data.arg[:1]})
         await partner_list(c, s, user, callback_data.shop, callback_data.id, callback_data.arg)
 
     @r.message(Add.p_find, F.text)
@@ -183,7 +206,8 @@ def make() -> Router:
         if parse_line(m.text):  # tovar yozilgan: qidiruv emas, tez yozuv
             await offer(m, s, user, state, m.text)
             return
-        await partner_list(m, s, user, (await state.get_data())["shop"], find=m.text.strip()[:60])
+        d = await state.get_data()
+        await partner_list(m, s, user, d["shop"], only=d["only"] if d["only"] in ACTIONS else "", find=m.text.strip()[:60])
 
     @r.callback_query(Cb.filter(F.do == "p"))
     async def partner(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
@@ -196,10 +220,14 @@ def make() -> Router:
         await require_member(s, user, callback_data.shop, Perm.catalog)
         quick = (await state.get_data()).get("quick")
         await state.set_state(Add.p_name)
-        await state.set_data({"shop": callback_data.shop, "then": callback_data.arg, "quick": quick, "phone": None})
-        await show(c, "➕ <b>Янги ҳамкор</b>\n\nИсмини ёзинг. Масалан: <b>Қассоб Сардор</b>\n\n"
+        arg = callback_data.arg
+        side = arg if arg in ACTIONS else SECTION.get(arg, "")
+        await state.set_data({"shop": callback_data.shop, "then": arg if arg in TITLES else "", "quick": quick,
+                              "phone": None, "side": side})
+        title, name = NEW[side].split(" ", 1)
+        await show(c, f"{title} <b>{name}</b>\n\nИсмини ёзинг. Масалан: <b>Қассоб Сардор</b>\n\n"
                       "Рақамини ҳам ёзсангиз бўлади: Сардор +998901234567\nЁки 📎 → Контакт орқали юборинг.",
-                   kb([btn("❌ Бекор қилиш", "go" if callback_data.arg else "pl", callback_data.shop, arg=callback_data.arg)]))
+                   kb([btn("❌ Бекор қилиш", "go" if arg in TITLES else "pl", callback_data.shop, arg=arg)]))
 
     @r.message(Add.p_name, F.text | F.contact)
     async def p_name(m: Message, s, user, state: FSMContext):
@@ -214,14 +242,17 @@ def make() -> Router:
             if not name:
                 await state.update_data(phone=number)
                 await show(m, f"📱 {number}\n\nБу телефон рақами. Энди <b>исмини ёзинг</b>.",
-                           kb([btn("❌ Бекор қилиш", "go" if d["then"] else "pl", shop.id, arg=d["then"])]))
+                           kb([btn("❌ Бекор қилиш", "go" if d["then"] else "pl", shop.id, arg=d["then"] or d["side"])]))
                 return
         name = clean_name(name)
         p = await partner_by_name(s, shop.id, name)
         if p and number and p.phone != number:
             raise InputError("Бу номли ҳамкор бор. Бошқа ном ёзинг")
-        if not p:
+        new = not p
+        if new:
             p = await add_partner(s, user, shop, name, number, 0)
+        if d["side"]:
+            await sides.join_side(s, user, p, d["side"], new)
         await s.commit()
         if not p.phone:
             # Hamkor saqlandi. Raqam alohida so'raladi: /start bosilsa ham hamkor yo'qolmaydi.
@@ -259,12 +290,27 @@ def make() -> Router:
     async def info(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         await state.clear()
         shop, p = await catalog_partner(s, user, callback_data.shop, callback_data.id)
-        await show(c, f"👤 <b>{esc(p.name)}</b>\n📱 {p.phone or 'рақами ёзилмаган'}\n\n"
+        await show(c, f"👤 <b>{esc(p.name)}</b>\n📱 {p.phone or 'рақами ёзилмаган'}\n"
+                      f"🏷 {sides.NAMES[await sides.side_of(s, p)]}\n\n"
                       f"Эски қарз (ботдан олдинги): {amount(ledger.balance_for_shop(p.opening))}", kb(
             [btn("✏️ Исмини ўзгартириш", "pname", shop.id, p.id)],
             [btn("📱 Рақамини ёзиш", "pphone", shop.id, p.id)],
+            [btn("🏷 Турини ўзгартириш", "ptype", shop.id, p.id)],
             [btn("💰 Эски қарзини ёзиш", "popen", shop.id, p.id)],
             [btn("⬅️ Орқага", "p", shop.id, p.id)]))
+
+    @r.callback_query(Cb.filter(F.do == "ptype"))
+    async def change_side(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        shop, p = await catalog_partner(s, user, callback_data.shop, callback_data.id)
+        if callback_data.arg:
+            await sides.set_side(s, user, p, callback_data.arg)
+            await s.commit()
+            await partner_card(c, s, user, shop.id, p.id)
+            return
+        now_ = await sides.side_of(s, p)
+        await show(c, f"👤 {esc(p.name)}\n\nБу ҳамкор сизга ким?", kb(
+            *[[btn(f"{'✅ ' if k == now_ else ''}{t}", "ptype", shop.id, p.id, k)] for k, t in sides.NAMES.items()],
+            [btn("⬅️ Орқага", "pinfo", shop.id, p.id)]))
 
     @r.callback_query(Cb.filter(F.do == "pname"))
     async def rename(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):

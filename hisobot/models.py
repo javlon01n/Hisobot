@@ -104,6 +104,13 @@ class Partner(Base):
     created_at: Mapped[datetime] = mapped_column(default=now)
 
 
+class PartnerSide(Base):
+    """Hamkor turi: c - mijoz, s - ta'minotchi, b - ikkalasi."""
+    __tablename__ = "partner_sides"
+    partner_id: Mapped[int] = mapped_column(ForeignKey("partners.id"), primary_key=True)
+    side: Mapped[str] = mapped_column(String(1))
+
+
 class Product(Base):
     __tablename__ = "products"
     __table_args__ = (UniqueConstraint("shop_id", "name"),)

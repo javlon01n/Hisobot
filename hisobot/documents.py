@@ -202,10 +202,11 @@ async def listing(s: AsyncSession, partner: Partner, page: int, size: int):
     return list(await s.scalars(q)), total
 
 
-async def recent(s: AsyncSession, shop_id: int, page: int, size: int):
+async def recent(s: AsyncSession, shop_id: int, page: int, size: int, kinds=tuple(Kind)):
     """Do'konning barcha hamkorlar bo'yicha oxirgi yozuvlari."""
-    total = await s.scalar(select(func.count()).where(Document.shop_id == shop_id))
-    q = (select(Document).where(Document.shop_id == shop_id)
+    cond = (Document.shop_id == shop_id, Document.kind.in_(kinds))
+    total = await s.scalar(select(func.count()).where(*cond))
+    q = (select(Document).where(*cond)
          .order_by(Document.id.desc()).offset(page * size).limit(size))
     return list(await s.scalars(q)), total
 

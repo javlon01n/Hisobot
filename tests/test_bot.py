@@ -358,7 +358,7 @@ async def test_owner_with_shop_starts_in_shop(t):
     out = await t.say(OWNER, "/start")
     assert "Бош админ" in out and "Платформа" not in out
     labels = [b.text for m in t.bot.session.sent for row in m.reply_markup.inline_keyboard for b in row]
-    assert any("кирим" in x for x in labels) and any("чиқим" in x for x in labels)
+    assert any("Харид бўлими" in x for x in labels) and any("чиқим" in x for x in labels)
     assert "Платформа" in await t.say(OWNER, "/platforma")
     assert "Тушунмадим" in await t.say(STRANGER, "/platforma")
     assert shop
