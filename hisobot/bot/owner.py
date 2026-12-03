@@ -9,8 +9,8 @@ from sqlalchemy import func, select
 from ..access import TARIFFS, Denied, can_write
 from ..config import local, now
 from ..models import Member, Role, Shop, ShopPayment
-from ..money import fmt_som, parse_money
-from ..shops import audit, change_main, clean_name, open_shop, pay_subscription, registered
+from ..money import InputError, fmt_som, parse_money
+from ..shops import audit, change_main, clean_name, last_payment, open_shop, pay_subscription, registered, undo_payment
 from . import phone
 from .ui import PAGE, Cb, btn, esc, kb, page_row, show
 
@@ -30,9 +30,9 @@ async def panel(event, s, page: int = 0) -> None:
     total = await s.scalar(select(func.count(Shop.id)))
     shops = list(await s.scalars(select(Shop).order_by(Shop.name).offset(page * PAGE).limit(PAGE)))
     rows = [[btn(f"{'🟢' if can_write(x) else '🔴'} {x.name}", "oshop", x.id)] for x in shops]
-    await show(event, f"👑 <b>Платформа</b>\nДўконлар: {total}", kb(
+    await show(event, f"👑 <b>Платформа</b>: дўконлар обунаси\nДўконлар: {total}\n\nБу ерда савдо ёзилмайди. Савдо учун /start босинг.", kb(
         *rows, page_row("olist", 0, page, total),
-        [btn("➕ Янги дўкон", "onew")], [btn("🏠 Бош саҳифа", "home")],
+        [btn("➕ Янги дўкон", "onew")], [btn("🏪 Савдога ўтиш", "home")],
     ))
 
 
@@ -51,10 +51,11 @@ async def card(event, s, shop_id: int) -> None:
     status = "Тўхтатилган" if not x.active else ("Ишлаяпти" if can_write(x) else "Муддати тугаган")
     await show(event, (
         f"🏪 <b>{esc(x.name)}</b>\nБош админ: {phone}\nТариф: {TARIFFS[x.tariff].title}\n"
-        f"Муддат: {x.paid_until:%d.%m.%Y}\nҲолати: {status}\nЖами тўлаган: {fmt_som(int(paid))}"
+        f"Муддат: {x.paid_until:%d.%m.%Y}\nҲолати: {status}\n\nЖами тўлаган:\n<b>{fmt_som(int(paid))}</b>"
     ), kb(
         [btn("💳 Обуна тўлови", "opay", x.id), btn("📦 Тариф", "otar", x.id)],
         [btn("⏸ Тўхтатиш" if x.active else "▶️ Ёқиш", "oact", x.id, arg="0" if x.active else "1")],
+        [btn("↩️ Охирги тўловни бекор қилиш", "oundo", x.id)] if await last_payment(s, x) else [],
         [btn("👤 Бош админни алмаштириш", "oswap", x.id)],
         [btn("⬅️ Орқага", "own")],
     ))
@@ -149,17 +150,50 @@ def make() -> Router:
             kb([btn("Бекор қилиш", "oshop", x.id)]))
 
     @r.message(New.pay, F.text)
-    async def save_pay(m: Message, s, user, state: FSMContext):
-        amount = parse_money(m.text)
+    async def ask_pay(m: Message, s, state: FSMContext):
+        try:
+            amount = parse_money(m.text)
+        except InputError as e:
+            raise InputError(f"{e}\n\nБу ерга фақат обуна суммаси ёзилади. Товар сотиш учун /start босинг.")
         x = await get_shop(s, (await state.get_data())["shop"])
-        old = x.paid_until
-        await pay_subscription(s, user, x, 1, amount)
+        await state.update_data(amount=amount)
+        await show(m, f"💳 <b>Обуна тўлови</b>: {esc(x.name)}\n\nСумма:\n<b>{fmt_som(amount)}</b>\n\n"
+                   "Бу савдо эмас, дўкон сизга тўлаган обуна пули. Тўғрими?",
+                   kb([btn("✅ Ҳа, сақлаш", "opay2", x.id, arg=str(amount))],
+                      [btn("❌ Бекор қилиш", "oshop", x.id)]))
+
+    @r.callback_query(New.pay, Cb.filter(F.do == "opay2"))
+    async def save_pay(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        d = await state.get_data()
+        # Eskirgan tugma boshqa summa yoki boshqa do'konni saqlamaydi.
+        if d.get("shop") != callback_data.shop or str(d.get("amount")) != callback_data.arg:
+            raise InputError("Бу тугма эскирган")
         await state.clear()
+        x = await get_shop(s, callback_data.shop)
+        old = x.paid_until
+        await pay_subscription(s, user, x, 1, d["amount"])
         await s.commit()
-        await m.answer(
-            f"✅ Тўлов ёзилди: <b>{fmt_som(amount)}</b>\nСана: {local(now()):%d.%m.%Y %H:%M}\n"
-            f"Муддат: {old:%d.%m.%Y} → <b>{x.paid_until:%d.%m.%Y}</b>")
-        await card(m, s, x.id)
+        await show(
+            c, f"✅ Обуна тўлови ёзилди:\n<b>{fmt_som(d['amount'])}</b>\n\nСана: {local(now()):%d.%m.%Y %H:%M}\n"
+            f"Муддат: {old:%d.%m.%Y} → <b>{x.paid_until:%d.%m.%Y}</b>",
+            kb([btn("🏪 Дўкон", "oshop", x.id)]))
+
+    @r.callback_query(Cb.filter(F.do == "oundo"))
+    async def undo(c: CallbackQuery, callback_data: Cb, s):
+        x = await get_shop(s, callback_data.shop)
+        last = await last_payment(s, x)
+        if not last:
+            raise InputError("Бекор қиладиган тўлов йўқ")
+        await show(c, f"Охирги обуна тўлови бекор қилинсинми?\n\n<b>{fmt_som(last.amount)}</b>\n"
+                   f"{local(last.created_at):%d.%m.%Y %H:%M}\n\nМуддат {last.months} ойга қисқаради.", kb(
+            [btn("Ҳа, бекор қилинсин", "oundo2", x.id, last.id)], [btn("Йўқ", "oshop", x.id)]))
+
+    @r.callback_query(Cb.filter(F.do == "oundo2"))
+    async def undo_yes(c: CallbackQuery, callback_data: Cb, s, user):
+        x = await get_shop(s, callback_data.shop)
+        await undo_payment(s, user, x, callback_data.id)
+        await s.commit()
+        await card(c, s, x.id)
 
     # --- bosh adminni almashtirish ---
     @r.callback_query(Cb.filter(F.do == "oswap"))
