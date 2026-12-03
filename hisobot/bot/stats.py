@@ -1,9 +1,9 @@
 """Hisobotlar, solishtirma dalolatnoma va PDF tugmalari."""
 import asyncio
+import re
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from .. import documents as D
@@ -12,15 +12,41 @@ from .. import reports as R
 from ..access import (
     Perm, partner_document, require_member, require_partner, shop_document, shop_partner,
 )
+from ..config import today
 from ..models import Kind
 from ..money import fmt_money, fmt_qty, fmt_som
+from . import cal
 from .ui import amount, Cb, btn, esc, kb, show
 
-PERIODS = {"month": "Бу ой", "prev": "Ўтган ой", "year": "Йил бошидан"}
+PERIODS = {"day": "Бугун", "week": "7 кун", "month": "Бу ой", "prev": "Ўтган ой", "year": "Йил бошидан"}
 
 
-class Ask(StatesGroup):
-    dates = State()
+PICK = r"own([0-9]{6})?|s[0-9]{8}([0-9]{6})?"  # taqvim: boshini, keyin oxirini tanlash
+
+
+async def pick_dates(c: CallbackQuery, cb: Cb, title: str, back) -> None:
+    """own[oy] - boshlanish kuni, s<boshi>[oy] - tugash kuni, so'ng 16 raqamli tayyor davr."""
+    a, (do, shop, pid) = cb.arg, (cb.do, cb.shop, cb.id)
+    if a.startswith("own"):
+        month, low, head = a[3:], cal.FIRST, "Қайси кундан?"
+
+        def pick(d):
+            return btn(str(d.day), do, shop, pid, f"s{d:%Y%m%d}")
+
+        prefix, extra = "own", []
+    else:
+        start, month = cal.day_of(a[1:9]), a[9:]
+        low, head = start, f"Бошланиши: <b>{start:%d.%m.%Y}</b>\n\nҚайси кунгача?"
+
+        def pick(d):
+            return btn(f"•{d.day}•" if d == start else str(d.day), do, shop, pid, f"{start:%Y%m%d}{d:%Y%m%d}")
+
+        prefix = f"s{start:%Y%m%d}"
+        extra = [[btn("✅ Бугунгача", do, shop, pid, f"{start:%Y%m%d}{today():%Y%m%d}")],
+                 [btn("↩️ Бошқа кундан бошлаш", do, shop, pid, f"own{start:%Y%m}")]]
+    await show(c, f"{title}\n\n{head}", cal.grid(
+        cal.day_of(month) if month else (low if prefix != "own" else today()), pick,
+        lambda text, m: btn(text, do, shop, pid, f"{prefix}{m:%Y%m}"), low, *extra, [back]))
 
 
 async def send_pdf(event, data: bytes, name: str) -> None:
@@ -32,7 +58,7 @@ async def send_pdf(event, data: bytes, name: str) -> None:
 
 def period_kb(do: str, shop: int, pid: int, back):
     return kb(*[[btn(t, do, shop, pid, k)] for k, t in PERIODS.items()],
-              [btn("📅 Ўз санам", do, shop, pid, "own")], [back])
+              [btn("📅 Санани танлаш", do, shop, pid, "own")], [back])
 
 
 async def send_akt(event, shop, p, dates, for_partner: bool) -> None:
@@ -78,6 +104,7 @@ async def report(event, s, user, shop_id: int, code: str) -> None:
         [btn("7 кун", "rep", shop.id, arg="week")],
         [btn("Бугун", "rep", shop.id, arg="day"), btn("Бу ой", "rep", shop.id, arg="month")],
         [btn("Ўтган ой", "rep", shop.id, arg="prev"), btn("Йил бошидан", "rep", shop.id, arg="year")],
+        [btn("📅 Санани танлаш", "rep", shop.id, arg="own")],
         [btn("📥 PDF", "repp", shop.id, arg=code), btn("📗 Excel", "repx", shop.id, arg=code)],
         [btn("💰 Қарздорлар", "debt", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
@@ -97,8 +124,17 @@ async def debts(event, s, user, shop_id: int) -> None:
 def make() -> Router:
     r = Router()
 
+    @r.callback_query(Cb.filter(F.do == "nop"))
+    async def nop(c: CallbackQuery):
+        await c.answer()
+
     @r.callback_query(Cb.filter(F.do == "rep"))
     async def rep(c: CallbackQuery, callback_data: Cb, s, user):
+        if re.fullmatch(PICK, callback_data.arg):
+            shop, _ = await require_member(s, user, callback_data.shop, Perm.reports)
+            await pick_dates(c, callback_data, f"📈 <b>{esc(shop.name)}</b>",
+                             btn("⬅️ Орқага", "rep", shop.id, arg="month"))
+            return
         await report(c, s, user, callback_data.shop, callback_data.arg)
 
     @r.callback_query(Cb.filter(F.do == "debt"))
@@ -114,10 +150,8 @@ def make() -> Router:
             await state.clear()
             await show(c, f"📊 Солиштирма далолатнома: {esc(shop.name if client else p.name)}\nДаврни танланг:",
                        period_kb(callback_data.do, callback_data.shop, p.id, back))
-        elif callback_data.arg == "own":
-            await state.set_state(Ask.dates)
-            await state.set_data({"client": client, "shop": callback_data.shop, "partner": p.id})
-            await show(c, "Даврни ёзинг. Масалан: 01.12.2026-31.12.2026", kb([back]))
+        elif re.fullmatch(PICK, callback_data.arg):
+            await pick_dates(c, callback_data, f"📊 <b>{esc(shop.name if client else p.name)}</b>", back)
         else:
             await send_akt(c, shop, p, (s, *R.period(callback_data.arg)), client)
 
@@ -126,7 +160,7 @@ def make() -> Router:
         client = callback_data.do == "cakf"
         shop, p = await target(s, user, client, callback_data.shop, callback_data.id)
         a = callback_data.arg
-        start, end = R.parse_period("-".join(f"{x[6:]}.{x[4:6]}.{x[:4]}" for x in (a[1:9], a[9:])))
+        start, end = R.period(a[1:])
         st = await R.statement(s, p, start, end)
         name = f"dalolatnoma-{start:%Y%m%d}-{end:%Y%m%d}"
         if a[0] == "p":
@@ -142,14 +176,6 @@ def make() -> Router:
         make_, ext = (pdf.deals, "pdf") if callback_data.do == "repp" else (xlsx.deals, "xlsx")
         await send_pdf(c, await asyncio.to_thread(make_, shop, start, end, docs),
                        f"hisobot-{start:%Y%m%d}-{end:%Y%m%d}.{ext}")
-
-    @r.message(Ask.dates, F.text)
-    async def own_dates(m: Message, s, user, state: FSMContext):
-        start, end = R.parse_period(m.text)
-        d = await state.get_data()
-        shop, p = await target(s, user, d["client"], d["shop"], d["partner"])
-        await state.clear()
-        await send_akt(m, shop, p, (s, start, end), d["client"])
 
     @r.callback_query(Cb.filter(F.do.in_({"dpdf", "cdpdf"})))
     async def doc_pdf(c: CallbackQuery, callback_data: Cb, s, user):

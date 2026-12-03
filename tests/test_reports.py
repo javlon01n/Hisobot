@@ -64,10 +64,19 @@ async def test_akt_own_dates_and_cancelled(t):
     shop, pid = await filled(t)
     doc = await t.scalar(select(Document.id).where(Document.kind == Kind.pay_out))
     await t.press(MAIN, "dcan2", shop, doc)
-    await t.press(MAIN, "ak", shop, pid, "own")
-    assert "шундай ёзинг" in await t.say(MAIN, "31.02.2026-01.03.2026")
-    d = f"{today():%d.%m.%Y}"
-    out = await t.say(MAIN, f"{d}-{d}")
+    assert "Қайси кундан?" in await t.press(MAIN, "ak", shop, pid, "own")
+    assert "Қайси кундан?" in await t.press(MAIN, "ak", shop, pid, "own202402")
+    labels = [b.text for r in t.bot.session.sent[-2].reply_markup.inline_keyboard for b in r]
+    assert "📅 Февраль 2024" in labels and "29" in labels
+    d = f"{today():%Y%m%d}"
+    assert "Қайси кунгача?" in await t.press(MAIN, "ak", shop, pid, f"s{d}")
+    assert "Қайси кунгача?" in await t.press(CLIENT, "cak", 0, pid, f"s{d}{d[:6]}")
+    for bad in ("s20260231", "2026023120260301", "2026030120260201", "own202613"):
+        assert "сана" in (await t.press(MAIN, "ak", shop, pid, bad)).lower()
+    assert "Қайси кундан?" in await t.press(MAIN, "rep", shop, arg="own")
+    assert "Қайси кунгача?" in await t.press(MAIN, "rep", shop, arg=f"s{d}")
+    assert f"{today():%d.%m.%Y}" in await t.press(MAIN, "rep", shop, arg=d + d)
+    out = await t.press(MAIN, "ak", shop, pid, d + d)
     assert "7 067 800" in out and "Ҳужжатлар: 1" in out
 
 
@@ -121,7 +130,7 @@ def test_periods(monkeypatch):
     assert reports.period("prev") == (date(2025, 12, 1), date(2025, 12, 31))
     assert reports.period("month") == (date(2026, 1, 1), date(2026, 1, 15))
     with pytest.raises(InputError):
-        reports.parse_period("05.01.2026-01.01.2026")
+        reports.period("2026010520260101")
 
 
 async def test_long_akt_and_html(t):

@@ -79,7 +79,9 @@ async def test_discount_note_date(t):
     assert "&lt;b&gt;" in await t.say(MAIN, "<b>")
     await t.press(MAIN, "dask", arg="day")
     assert "бугундан кейин" in await t.say(MAIN, "01.01.2999")
-    assert "01.12.2025" in await t.say(MAIN, "01.12.2025")
+    assert "санасини танланг" in await t.press(MAIN, "dday", arg="202512")
+    assert "бугундан кейин" in await t.press(MAIN, "dday", arg="29990101")
+    assert "01.12.2025" in await t.press(MAIN, "dday", arg="20251201")
     # Tovar olib tashlansa foiz qolgan summadan qayta hisoblanadi.
     assert "2 897 280 сўм" in await t.press(MAIN, "dpop", arg="1-2")
 

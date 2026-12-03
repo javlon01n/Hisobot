@@ -1,7 +1,7 @@
 """Hisobotlar va solishtirma dalolatnoma uchun ma'lumot."""
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,19 +37,15 @@ def period(code: str) -> tuple[date, date]:
         return end.replace(day=1), end
     if code == "year":
         return t.replace(month=1, day=1), t
+    if re.fullmatch(r"[0-9]{16}", code):  # taqvimda tanlangan: boshi va oxiri
+        try:
+            start, end = (datetime.strptime(x, "%Y%m%d").date() for x in (code[:8], code[8:]))
+        except ValueError:
+            raise InputError("Бундай сана йўқ") from None
+        if start > end:
+            raise InputError("Бошланиш санаси тугаш санасидан олдин бўлсин")
+        return start, end
     raise InputError("Бундай давр йўқ")
-
-
-def parse_period(text: str) -> tuple[date, date]:
-    m = re.fullmatch(r"\s*(\d{1,2})\.(\d{1,2})\.(\d{4})\s*[-–—]\s*(\d{1,2})\.(\d{1,2})\.(\d{4})\s*", text)
-    try:
-        a, b, c, d, e, f = map(int, m.groups())
-        start, end = date(c, b, a), date(f, e, d)
-    except (AttributeError, ValueError):
-        raise InputError("Даврни шундай ёзинг: 01.12.2026-31.12.2026") from None
-    if start > end:
-        raise InputError("Бошланиш санаси тугаш санасидан олдин бўлсин")
-    return start, end
 
 
 async def statement(s: AsyncSession, partner: Partner, start: date, end: date) -> Statement:

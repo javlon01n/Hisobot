@@ -3,7 +3,7 @@ import logging
 import re
 from collections import Counter
 from dataclasses import asdict
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid4
 
 from aiogram import F, Router
@@ -25,6 +25,7 @@ from ..models import Document, Kind, Member, Role
 from ..money import InputError, fmt_money, fmt_qty, fmt_som, parse_discount, parse_money, parse_qty
 from ..parse import parse_amount_note, parse_line, qty_for, unit_for_new
 from ..shops import WALK_IN, registered, walk_in
+from . import cal
 from .ui import PAGE, Cb, amount as money_line, btn, esc, kb, page_row, share, show
 
 log = logging.getLogger(__name__)
@@ -417,6 +418,15 @@ async def payable(s, user, shop_id: int, doc_id: int):
     return shop, doc
 
 
+async def ask_day(c: CallbackQuery, month: date) -> None:
+    t = today()
+    await show(c, "📅 Ҳужжат санасини танланг:", cal.grid(
+        month, lambda d: btn(str(d.day), "dday", arg=f"{d:%Y%m%d}"),
+        lambda text, m: btn(text, "dday", arg=f"{m:%Y%m}"), cal.FIRST,
+        [btn("Бугун", "dday", arg=f"{t:%Y%m%d}"), btn("Кеча", "dday", arg=f"{t - timedelta(days=1):%Y%m%d}")],
+        [btn("⬅️ Орқага", "dback")]))
+
+
 async def ask_method(event, shop, doc, value: int) -> None:
     await show(event, f"💰 Тўлов, №{doc.seq}:\n<b>{fmt_som(value)}</b>\n\nПул қандай тўланди?", kb(
         *[[btn(x, "dpay2", shop.id, doc.id, f"{value}-{n}")] for n, x in enumerate(METHOD_LABELS)],
@@ -662,10 +672,14 @@ def make() -> Router:
 
     # --- chegirma, izoh, sana ---
     asks = {"amount": "Янги суммани ёзинг:", "discount": "Чегирмани ёзинг: сумма ёки фоиз (5%). Олиб ташлаш учун 0:",
-            "note": "Изоҳни ёзинг. Олиб ташлаш учун «-»:", "day": "Санани ёзинг. Масалан: 03.12.2026"}
+            "note": "Изоҳни ёзинг. Олиб ташлаш учун «-»:"}
 
     @in_draft(StateFilter(Draft), Cb.filter(F.do == "dask"))
     async def ask(c: CallbackQuery, callback_data: Cb, state: FSMContext):
+        if callback_data.arg == "day":
+            await state.set_state(Draft.day)
+            await ask_day(c, date.fromisoformat((await state.get_data())["day"]))
+            return
         if callback_data.arg not in asks:
             raise Denied("Бундай амал йўқ")
         await state.set_state(getattr(Draft, callback_data.arg))
@@ -685,6 +699,15 @@ def make() -> Router:
             raise InputError("Изоҳ 300 белгидан ошмасин")
         await state.update_data(note="" if text == "-" else text)
         await draft(m, s, user, state)
+
+    @in_draft(Draft.day, Cb.filter((F.do == "dday") & F.arg.regexp(r"^[0-9]{6}([0-9]{2})?$")))
+    async def day_button(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        d = cal.day_of(callback_data.arg)
+        if len(callback_data.arg) == 6:
+            await ask_day(c, d)
+            return
+        await state.update_data(day=D.parse_date(f"{d:%d.%m.%Y}").isoformat())
+        await draft(c, s, user, state)
 
     @r.message(Draft.day, F.text)
     async def day(m: Message, s, user, state: FSMContext):
