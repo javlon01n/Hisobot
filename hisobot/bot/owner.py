@@ -53,7 +53,7 @@ async def card(event, s, shop_id: int) -> None:
         f"🏪 <b>{esc(x.name)}</b>\nБош админ: {phone}\nТариф: {TARIFFS[x.tariff].title}\n"
         f"Муддат: {x.paid_until:%d.%m.%Y}\nҲолати: {status}\nЖами тўлаган: {fmt_som(int(paid))}"
     ), kb(
-        [btn("💳 Тўлов ёзиш", "opay", x.id), btn("📦 Тариф", "otar", x.id)],
+        [btn("💳 Обуна тўлови", "opay", x.id), btn("📦 Тариф", "otar", x.id)],
         [btn("⏸ Тўхтатиш" if x.active else "▶️ Ёқиш", "oact", x.id, arg="0" if x.active else "1")],
         [btn("👤 Бош админни алмаштириш", "oswap", x.id)],
         [btn("⬅️ Орқага", "own")],
@@ -140,12 +140,17 @@ def make() -> Router:
 
     @r.callback_query(Cb.filter(F.do == "opay"))
     async def pay(c: CallbackQuery, callback_data: Cb, s, state: FSMContext):
-        await get_shop(s, callback_data.shop)
+        x = await get_shop(s, callback_data.shop)
         await state.set_state(New.pay)
-        await state.update_data(shop=callback_data.shop)
-        await show(c, "Тўланган суммани ёзинг. Масалан: <b>100000</b>\n\n"
-                   "Санани бот ўзи ёзади, муддат 1 ойга узаяди.",
-                   kb([btn("Бекор қилиш", "oshop", callback_data.shop)]))
+        await state.update_data(shop=x.id)
+        # Yangi xabar: bosilgan menyu joyida qoladi, savol /start javobiga o'xshab ko'rinmaydi.
+        await c.message.answer(
+            f"💳 <b>Обуна тўлови</b>: {esc(x.name)}\n"
+            "Дўкон ботдан фойдалангани учун тўлаган суммани ёзинг. Масалан: <b>100000</b>\n\n"
+            "Санани бот ўзи ёзади, муддат 1 ойга узаяди.\n\n"
+            "Товар сотиш ёки олиш бу ерда ёзилмайди: /start → дўкон → Ҳамкорлар.",
+            reply_markup=kb([btn("Бекор қилиш", "oshop", x.id)]))
+        await c.answer()
 
     @r.message(New.pay, F.text)
     async def save_pay(m: Message, s, user, state: FSMContext):
