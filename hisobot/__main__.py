@@ -4,6 +4,8 @@ import logging
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 
+from aiogram.types import BotCommand
+
 from .bot.app import build
 from .config import load
 from .db import connect, create_tables
@@ -15,6 +17,9 @@ async def main() -> None:
     engine, sessions = connect(cfg.database_url)
     await create_tables(engine)
     bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode="HTML"))
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Бош саҳифа: кирим, чиқим, ҳисобот"),
+        BotCommand(command="raqam", description="Рақамни улашиш")])
     await build(sessions, cfg.owner_ids).start_polling(bot)
 
 

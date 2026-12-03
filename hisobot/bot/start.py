@@ -11,7 +11,7 @@ from ..shops import ROLE_NAMES
 from .phone import is_own, not_in_step, verify_own
 from .owner import panel as owner_panel
 from .shop import panel as shop_panel
-from .ui import CONTACT_KB, Cb, btn, esc, kb, show
+from .ui import CONTACT_KB, Cb, amount, btn, esc, kb, show
 
 
 async def partner_panel(event, s, user, partner_id: int) -> None:
@@ -19,7 +19,7 @@ async def partner_panel(event, s, user, partner_id: int) -> None:
     b = await ledger.balance(s, p)
     await show(
         event,
-        f"🏪 <b>{esc(shop.name)}</b>\n{esc(p.name)}\n\n<b>{ledger.balance_for_partner(b)}</b>",
+        f"🏪 <b>{esc(shop.name)}</b>\n{esc(p.name)}\n\n{amount(ledger.balance_for_partner(b))}",
         kb([btn("📄 Ҳужжатлар", "cdl", id=p.id), btn("📊 Далолатнома", "cak", id=p.id)], [btn("🔄 Янгилаш", "cl", id=p.id)], [btn("🏠 Бош саҳифа", "home")]),
     )
 
@@ -27,16 +27,14 @@ async def partner_panel(event, s, user, partner_id: int) -> None:
 async def home(event, s, user, is_owner: bool) -> None:
     shops, accounts = await memberships(s, user), await partnerships(s, user)
     rows = []
-    if is_owner:
-        rows.append([btn("👑 Платформа", "own")])
     for shop, m in shops:
         rows.append([btn(f"🏪 {shop.name}", "sh", shop.id)])
     for shop, p in accounts:
         rows.append([btn(f"📒 {shop.name}", "cl", id=p.id)])
-    if len(rows) == 1:
-        if is_owner:
-            await owner_panel(event, s)
-        elif shops:
+    if not rows and is_owner:
+        await owner_panel(event, s)
+    elif len(rows) == 1:
+        if shops:
             await shop_panel(event, s, user, shops[0][0].id)
         else:
             await partner_panel(event, s, user, accounts[0][1].id)
@@ -62,6 +60,15 @@ def make() -> Router:
     async def start(m: Message, s, user, is_owner, state: FSMContext):
         await state.clear()
         await home(m, s, user, is_owner)
+
+    @r.message(Command("platforma"))
+    async def platform(m: Message, s, is_owner, state: FSMContext):
+        # Obuna bo'limi menyuda yo'q: savdo yozayotgan odam adashib kirib qolmasin.
+        await state.clear()
+        if is_owner:
+            await owner_panel(m, s)
+        else:
+            await m.answer("Тушунмадим. Бош саҳифа учун /start босинг.")
 
     @r.message(Command("raqam"))
     async def ask_phone(m: Message, state: FSMContext):
