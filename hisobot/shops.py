@@ -55,6 +55,23 @@ async def pay_subscription(s: AsyncSession, owner: User, shop: Shop, months: int
     audit(s, shop.id, owner, f"Обуна: {months} ой, {fmt_som(amount)}")
 
 
+async def last_payment(s: AsyncSession, shop: Shop) -> ShopPayment | None:
+    """Bekor qilsa bo'ladigan oxirgi to'lov. Bekor qilish manfiy yozuv bo'lib qo'shiladi."""
+    p = await s.scalar(select(ShopPayment).where(ShopPayment.shop_id == shop.id)
+                       .order_by(ShopPayment.id.desc()).limit(1))
+    return p if p and p.months > 0 else None
+
+
+async def undo_payment(s: AsyncSession, owner: User, shop: Shop, payment_id: int) -> None:
+    await lock_shop(s, shop.id)
+    p = await last_payment(s, shop)
+    if not p or p.id != payment_id:
+        raise InputError("Бу тўлов аввал бекор қилинган ёки охиргиси эмас")
+    shop.paid_until = add_months(shop.paid_until, -p.months)
+    s.add(ShopPayment(shop_id=shop.id, amount=-p.amount, months=-p.months))
+    audit(s, shop.id, owner, f"Обуна тўлови бекор қилинди: {fmt_som(p.amount)}")
+
+
 async def add_member(s: AsyncSession, user: User, shop: Shop, phone: str, role: Role) -> Member:
     if role == Role.main:
         raise Denied("Бош админ битта бўлади")
