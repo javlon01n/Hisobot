@@ -1,12 +1,14 @@
 from datetime import date
 from io import BytesIO
+from xml.etree.ElementTree import fromstring
+from zipfile import ZipFile
 
 import pytest
 from aiogram.methods import SendDocument
 from pypdf import PdfReader
 from sqlalchemy import select
 
-from hisobot import reports
+from hisobot import reports, xlsx
 from hisobot.config import today
 from hisobot.models import Document, Kind, Shop
 from hisobot.money import InputError
@@ -19,6 +21,21 @@ def pdf_text(t):
     assert len(files) == 1
     pages = PdfReader(BytesIO(files[0].document.data)).pages
     return " ".join(" ".join(p.extract_text() for p in pages).split())
+
+
+def span(kind):
+    start, end = reports.period("month")
+    return f"{kind}{start:%Y%m%d}{end:%Y%m%d}"
+
+
+def excel(t):
+    files = [m for m in t.bot.session.sent if isinstance(m, SendDocument)]
+    assert len(files) == 1 and files[0].document.filename.endswith(".xlsx")
+    with ZipFile(BytesIO(files[0].document.data)) as z:
+        assert z.testzip() is None
+        for name in z.namelist():
+            fromstring(z.read(name))
+        return z.read("xl/worksheets/sheet1.xml").decode()
 
 
 async def filled(t):
@@ -34,10 +51,12 @@ async def test_akt(t):
     out = await t.press(MAIN, "ak", shop, pid, "month")
     assert "Бошида: Мен қарздорман: 2 000 600 сўм" in out
     assert "Охирида: Мен қарздорман: 6 067 800 сўм" in out
+    await t.press(MAIN, "akf", shop, pid, span("p"))
     text = pdf_text(t)
     assert "Солиштирма далолатнома" in text
     assert "5 067 200" in text and "6 067 800" in text and "Мол ёғи" in text
     assert "Сизга қарзмиз: 6 067 800 сўм" in await t.press(CLIENT, "cak", id=pid, arg="month")
+    await t.press(CLIENT, "cakf", id=pid, arg=span("p"))
     assert "Охирги ҳисоб" in pdf_text(t)
 
 
@@ -115,3 +134,34 @@ async def test_long_akt_and_html(t):
         st = await reports.statement(s, p, date(2000, 1, 1), today())
         st.docs = st.docs * 60
         assert len(PdfReader(BytesIO(pdf.akt(shop, p, st))).pages) > 3
+
+
+async def test_excel_for_both_sides(t):
+    shop, pid = await filled(t)
+    await t.press(MAIN, "akf", shop, pid, span("x"))
+    out = excel(t)
+    assert "<v>5067200</v>" in out and "Мол ёғи" in out and "<v>25.15</v>" in out
+    assert "Мен қарздорман" in out and "<v>6067800</v>" in out
+    await t.press(CLIENT, "cakf", id=pid, arg=span("x"))
+    out = excel(t)
+    assert "Сизга қарзмиз" in out and "Мен қарздорман" not in out
+    await t.press(MAIN, "repx", shop, arg="month")
+    assert "Савдо ҳисоботи" in excel(t)
+    await t.press(MAIN, "repp", shop, arg="month")
+    assert "Савдо ҳисоботи" in pdf_text(t)
+
+
+async def test_files_are_private(t):
+    shop, pid = await filled(t)
+    await t.contact(STRANGER)
+    for who in (STRANGER, CLIENT):
+        for do, i, arg in (("akf", pid, span("x")), ("akf", pid, span("p")), ("repx", 0, "month"), ("repp", 0, "month")):
+            assert "рухсатингиз йўқ" in await t.press(who, do, shop, i, arg)
+    assert "рухсатингиз йўқ" in await t.press(STRANGER, "cakf", id=pid, arg=span("x"))
+
+
+def test_excel_text_is_never_formula():
+    data = xlsx.book([["=1+1", "a<b>&\x01", 5]], [10], set())
+    with ZipFile(BytesIO(data)) as z:
+        sheet = z.read("xl/worksheets/sheet1.xml").decode()
+    assert "<f>" not in sheet and "=1+1" in sheet and "a&lt;b&gt;&amp;<" in sheet

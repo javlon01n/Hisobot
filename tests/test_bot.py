@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, Chat, Contact, Message, Update, User as
 from sqlalchemy import func, select
 
 from hisobot.bot.app import build
+from hisobot.bot.phone import SKIP
 from hisobot.bot.ui import Cb, btn, kb
 from hisobot.db import connect, create_tables
 from hisobot.shops import add_months
@@ -106,7 +107,8 @@ async def open_shop(t, name="Гўшт", phone=PHONES[MAIN], tariff="medium"):
 
 async def add_partner(t, shop, phone=PHONES[CLIENT], name="Қассоб <Сардор>"):
     await t.press(MAIN, "pnew", shop)
-    assert "Ҳисоб тенг" in await t.say(MAIN, name)  # ismi yozilishi bilan saqlanadi
+    assert "телефон рақамини" in await t.say(MAIN, name)  # ismi yozilishi bilan saqlanadi
+    assert "Ҳисоб тенг" in await t.say(MAIN, SKIP)
     pid = await t.scalar(select(func.max(Partner.id)))
     await t.press(MAIN, "popen", shop, pid)
     await t.press(MAIN, "pside", arg="-")
@@ -276,6 +278,7 @@ async def test_phone_can_be_corrected_or_cancelled(t):
     await t.contact(MAIN)
     await t.press(MAIN, "pnew", shop)
     await t.say(MAIN, "Қассоб")
+    await t.say(MAIN, SKIP)
     pid = await t.scalar(select(Partner.id))
     await t.press(MAIN, "pphone", shop, pid)
     await t.say(MAIN, PHONES[HELPER])
@@ -362,7 +365,8 @@ async def test_sale_from_menu_with_new_partner_and_product(t):
     await t.contact(MAIN)
     assert "Кимга сотдингиз?" in await t.press(MAIN, "go", shop, arg="sale")
     await t.press(MAIN, "pnew", shop, arg="sale")
-    assert "Қайси товар?" in await t.say(MAIN, "Сардор")
+    await t.say(MAIN, "Сардор")
+    assert "Қайси товар?" in await t.say(MAIN, SKIP)
     assert "Нимада ўлчанади" in await t.say(MAIN, "Орқа сон лаҳм")
     assert "Қанча?" in await t.press(MAIN, "dunit", arg="кг")
     assert "нархи қанча" in await t.say(MAIN, "1")

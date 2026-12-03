@@ -1,6 +1,7 @@
 """Do'konchi ko'zi bilan: har bir yo'l boshidan oxirigacha."""
 from sqlalchemy import func, select
 
+from hisobot.bot.phone import SKIP
 from hisobot.models import Document, Kind, Line, Partner, Product
 from test_bot import CLIENT, HELPER, MAIN, PHONES, STRANGER, open_shop, t  # noqa: F401
 from test_docs import add_helper, ready
@@ -26,7 +27,7 @@ async def test_partner_survives_start(t):
     shop = await shop_of(t)
     await t.press(MAIN, "go", shop, arg="sale")
     await t.press(MAIN, "pnew", shop, arg="sale")
-    assert "Қайси товар?" in await t.say(MAIN, "Сардор")
+    assert "телефон рақамини" in await t.say(MAIN, "Сардор")
     await t.say(MAIN, "/start")
     for what in ("sale", "purchase", "pay", "ret"):
         await t.press(MAIN, "go", shop, arg=what)
@@ -48,6 +49,7 @@ async def test_name_and_price_in_one_message_then_paid(t):
     shop = await shop_of(t)
     await t.press(MAIN, "pnew", shop, arg="sale")
     await t.say(MAIN, "Сардор")
+    await t.say(MAIN, SKIP)
     out = await t.say(MAIN, "Orqa son lahm 2 kg 145000")
     assert "290 000 сўм" in out and "Сақлангач: У қарздор: 290 000 сўм" in out
     assert "Жами: 300 000 сўм" in await t.say(MAIN, "Ёғ 1 кг 10000")
@@ -67,6 +69,7 @@ async def test_many_lines_and_bad_line(t):
     shop = await shop_of(t)
     await t.press(MAIN, "pnew", shop, arg="purchase")
     await t.say(MAIN, "Фермер")
+    await t.say(MAIN, SKIP)
     assert "тушунмадим" in await t.say(MAIN, "Гўшт 2 кг 100000\nнимадир")
     assert await t.scalar(select(func.count(Product.id))) == 0
     out = await t.say(MAIN, "Гўшт 2 кг 100000\nЁғ 3 кг 20000")
@@ -80,7 +83,8 @@ async def test_quick_text_from_menu(t):
     assert "сотувми ёки харидми" in await t.say(MAIN, "go'sht 2 kg 145000")
     await t.press(MAIN, "go", shop, arg="sale")
     await t.press(MAIN, "pnew", shop, arg="sale")
-    assert "290 000 сўм" in await t.say(MAIN, "Сардор")
+    await t.say(MAIN, "Сардор")
+    assert "290 000 сўм" in await t.say(MAIN, SKIP)
     await t.press(MAIN, "dsave")
     # Hamkor so'ralganda tovar yozilsa ham yo'qolmaydi.
     await t.press(MAIN, "go", shop, arg="sale")
@@ -183,3 +187,35 @@ async def test_no_dead_ends(t):
                        ("dnew", pid, "pay"), ("dnew", pid, "ret"), ("dnew", pid, "pay_in"), ("pnew", 0, "sale")):
         await t.press(MAIN, do, shop, i, arg)
         assert buttons(t), do
+
+
+async def test_partner_phone_step_then_partner_sees_only_own(t):
+    """Ism, raqam, savdo. Hamkor shu raqam bilan kirsa, faqat o'z hisobini ko'radi."""
+    shop = await shop_of(t)
+    await t.press(MAIN, "pnew", shop, arg="sale")
+    await t.say(MAIN, "Сардор")
+    keyboard = [m.reply_markup.keyboard for m in t.bot.session.sent if hasattr(getattr(m, "reply_markup", None), "keyboard")][0]
+    assert not any(b.request_contact for row in keyboard for b in row)  # adashib o'z raqami yuborilmaydi
+    assert "Қайси товар?" in await t.phone(MAIN, PHONES[CLIENT])
+    await t.say(MAIN, "Гўшт 2 кг 145000")
+    assert "ҳали ботга кирмаган" in await t.press(MAIN, "dsave")
+    assert any("ҳавола" in x for x in buttons(t))
+    await t.press(MAIN, "pnew", shop)
+    await t.say(MAIN, "Бошқа одам")
+    await t.say(MAIN, SKIP)
+    out = await t.contact(CLIENT)
+    assert "Сиз қарздорсиз: 290 000 сўм" in out and "Бошқа одам" not in out
+    sardor = await t.scalar(select(Partner.id).where(Partner.name == "Сардор"))
+    assert "290 000" in await t.press(CLIENT, "cdl", id=sardor)
+    await t.press(MAIN, "dnew", shop, sardor, "sale")
+    await t.say(MAIN, "Гўшт 1 кг 145000")
+    assert "Хабар юборилди" in (await t.press(MAIN, "dsave")).replace("хабар", "Хабар")
+    assert [m for m in t.bot.session.sent if getattr(m, "chat_id", 0) == CLIENT]
+
+
+async def test_phone_step_taken_number(t):
+    shop, pid = await ready(t)
+    await t.press(MAIN, "pnew", shop)
+    await t.say(MAIN, "Янги")
+    assert "бошқа ҳамкорга" in await t.phone(MAIN, PHONES[CLIENT])
+    assert "Янги" in await t.say(MAIN, SKIP)
