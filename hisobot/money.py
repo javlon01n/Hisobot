@@ -127,6 +127,8 @@ def norm_phone(text: str) -> str:
     d = re.sub(r"[\s()+\-.]", "", text)
     if len(d) == 9 and not text.strip().startswith("+"):
         d = "998" + d
+    if d.startswith("0"):
+        raise InputError("Рақамни давлат коди билан ёзинг. Масалан: +998901234567")
     if not re.fullmatch(r"[0-9]{10,15}", d):
         raise InputError("Рақамни тушунмадим. Масалан: +998901234567")
     return "+" + d
