@@ -122,6 +122,23 @@ def fmt_qty(qty: int, unit: str = "") -> str:
     return f"{_group(whole)}{tail} {unit}".strip()
 
 
+_ONES = " бир икки уч тўрт беш олти етти саккиз тўққиз".split(" ")
+_TENS = " ўн йигирма ўттиз қирқ эллик олтмиш етмиш саксон тўқсон".split(" ")
+
+
+def words(tiyin: int) -> str:
+    """Summa so'z bilan: 5 700 000 -> «беш миллион етти юз минг сўм»."""
+    som, t = divmod(abs(tiyin), 100)
+    out = []
+    for power, name in ((12, "триллион"), (9, "миллиард"), (6, "миллион"), (3, "минг"), (0, "")):
+        n = som // 10**power % 1000
+        if n:
+            h, rest = divmod(n, 100)
+            out += [_ONES[h] + " юз" if h else "", _TENS[rest // 10], _ONES[rest % 10], name]
+    text = " ".join(x for x in out if x) or "нол"
+    return f"{text} сўм" + (f" {t} тийин" if t else "")
+
+
 def norm_phone(text: str) -> str:
     """Raqamni +998901234567 ko'rinishiga keltiradi."""
     d = re.sub(r"[\s()+\-.]", "", text)
