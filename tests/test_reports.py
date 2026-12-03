@@ -175,3 +175,20 @@ def test_excel_text_is_never_formula():
     with ZipFile(BytesIO(data)) as z:
         sheet = z.read("xl/worksheets/sheet1.xml").decode()
     assert "<f>" not in sheet and "=1+1" in sheet and "a&lt;b&gt;&amp;<" in sheet
+
+
+async def test_pdf_opens_plainly(t):
+    """Birinchi ochishda oq chiqmasligi uchun: ochilish buyrug'i yo'q, shriftlar ichida, nom takrorlanmaydi."""
+    shop, pid = await filled(t)
+    async with t.sessions() as s:
+        (await s.get(Shop, shop)).name = "Гўшт 🥩"
+        await s.commit()
+    await t.press(MAIN, "dpdf", shop, await t.scalar(select(Document.id)))
+    f = next(m for m in t.bot.session.sent if isinstance(m, SendDocument)).document
+    assert f.data.startswith(b"%PDF-") and f.data.rstrip().endswith(b"%%EOF")
+    assert f.filename.startswith("hujjat-") and f.filename.endswith(".pdf")
+    root = PdfReader(BytesIO(f.data), strict=True).trailer["/Root"]
+    assert "/OpenAction" not in root and "/PageLayout" not in root
+    assert b"/FontFile2" in f.data
+    text = pdf_text(t)
+    assert "Гўшт" in text and "🥩" not in text

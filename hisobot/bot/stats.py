@@ -12,7 +12,7 @@ from .. import reports as R
 from ..access import (
     Perm, partner_document, require_member, require_partner, shop_document, shop_partner,
 )
-from ..config import today
+from ..config import local, now, today
 from ..models import Kind
 from ..money import fmt_money, fmt_qty, fmt_som
 from . import cal
@@ -51,7 +51,9 @@ async def pick_dates(c: CallbackQuery, cb: Cb, title: str, back) -> None:
 
 async def send_pdf(event, data: bytes, name: str) -> None:
     m = event if isinstance(event, Message) else event.message
-    await m.answer_document(BufferedInputFile(data, name))
+    # Har safar yangi nom: telefon eski nusxani (ba'zan chala yuklanganini) ochib qo'ymasin.
+    stem, ext = name.rsplit(".", 1)
+    await m.answer_document(BufferedInputFile(data, f"{stem}-{local(now()):%H%M%S}.{ext}"))
     if isinstance(event, CallbackQuery):
         await event.answer()
 

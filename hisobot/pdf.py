@@ -1,5 +1,6 @@
 """Hisob-faktura va solishtirma dalolatnoma PDF. A4, kirill harfida."""
 import os
+import re
 from pathlib import Path
 
 from fpdf import FPDF
@@ -31,6 +32,8 @@ def _fonts() -> tuple[str, str]:
 class Page(FPDF):
     def __init__(self, shop: Shop):
         super().__init__()
+        self.set_display_mode("default", "default")
+        self.pdf_version = "1.4"
         regular, bold = _fonts()
         self.add_font("F", "", regular)
         self.add_font("F", "B", bold)
@@ -41,6 +44,15 @@ class Page(FPDF):
         if shop.requisites:
             self.text("", 9, shop.requisites)
         self.ln(3)
+
+    def done(self) -> bytes:
+        """fpdf2 doim qo'shadigan ochilish buyrug'i («/FitH null») bo'shliq bilan almashtiriladi: ba'zi
+        telefonlar uni tushunmay, birinchi ochishda oq sahifa ko'rsatishi mumkin. Uzunlik o'zgarmaydi."""
+        return re.sub(rb"/OpenAction \[\d+ 0 R /FitH null\]", lambda m: b" " * len(m[0]), bytes(self.output()), count=1)
+
+    def normalize_text(self, text: str) -> str:
+        """Shriftda yo'q belgilar (emoji) bo'sh katak bo'lib chiqmasin."""
+        return super().normalize_text("".join(c for c in text if ord(c) < 0x10000 and c not in "\ufe0f\u200d"))
 
     def text(self, style: str, size: int, value: str, align: str = "L") -> None:
         self.set_font("F", style, size)
@@ -111,7 +123,7 @@ def invoice(shop: Shop, doc: Document, before: int | None = None, after: int | N
         p.text("", 10, f"Олдинги ҳисоб: {_side(before, doc.partner)}")
         p.text("B", 10, f"Янги ҳисоб: {_side(after, doc.partner)}")
     p.sign(shop.name, doc.partner.name)
-    return bytes(p.output())
+    return p.done()
 
 
 def _side(b: int, partner: Partner) -> str:
@@ -146,7 +158,7 @@ def akt(shop: Shop, partner: Partner, st: Statement) -> bytes:
     p.ln(3)
     p.text("B", 11, f"{st.end:%d.%m.%Y} ҳолатига: {_side(st.closing, partner)}")
     p.sign(shop.name, partner.name)
-    return bytes(p.output())
+    return p.done()
 
 
 def deals(shop: Shop, start, end, docs: list[Document]) -> bytes:
@@ -166,7 +178,7 @@ def deals(shop: Shop, start, end, docs: list[Document]) -> bytes:
     for k, name in SHOP_NAMES.items():
         rows.append(([(f"Жами: {name}", 3), fmt_money(sum(d.total for d in docs if Kind(d.kind) == k))], BOLD))
     p.grid((22, 72, 30, 30), ("LEFT", "LEFT", "LEFT", "RIGHT"), rows)
-    return bytes(p.output())
+    return p.done()
 
 
 def _cols(v: int) -> tuple[str, str]:
