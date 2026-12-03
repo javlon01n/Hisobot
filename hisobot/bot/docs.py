@@ -67,9 +67,11 @@ def items_text(items) -> str:
 def doc_text(doc, shop_name: str, for_partner: bool) -> str:
     names = D.PARTNER_NAMES if for_partner else D.SHOP_NAMES
     out = [f"🏪 {esc(shop_name)}"] if for_partner else [f"👤 {esc(doc.partner.name)}"]
-    out.append(f"🧾 <b>№{doc.seq}</b>, {doc.doc_date:%d.%m.%Y}\n<b>{names[Kind(doc.kind)]}</b>")
+    out.append(f"🧾 <b>№{doc.seq}</b>, {D.stamp(doc)}\n<b>{names[Kind(doc.kind)]}</b>")
     if doc.cancelled_at:
         out.append(f"❌ <b>БЕКОР ҚИЛИНГАН</b> ({local(doc.cancelled_at):%d.%m.%Y %H:%M})")
+    if doc.edited_at:
+        out.append(f"✏️ Таҳрирланган: {local(doc.edited_at):%d.%m.%Y %H:%M}")
     if doc.lines:
         # Telegram xabari 4096 belgidan oshmasin, qolgani PDF da to'liq bo'ladi.
         out.append(items_text(doc.lines[:20]))
@@ -285,7 +287,7 @@ def list_rows(docs, names, do: str, shop: int):
 
 def entry(x, names, who: bool = False, limit: int = 4) -> str:
     """Ro'yxatdagi bitta yozuv: raqami, sanasi, turi, tovarlari va jami."""
-    out = [f"{'❌ ' if x.cancelled_at else ''}<b>№{x.seq}</b> · {x.doc_date:%d.%m.%Y}", names[Kind(x.kind)]]
+    out = [f"{'❌ ' if x.cancelled_at else ''}<b>№{x.seq}</b> · {D.stamp(x)}", names[Kind(x.kind)]]
     if who:
         out.append(f"👤 {esc(x.partner.name)}")
     # Bir bet 4096 belgidan oshmasligi uchun tovarlar va izoh qisqartiriladi.

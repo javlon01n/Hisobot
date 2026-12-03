@@ -7,8 +7,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .access import Denied, can_cancel
-from .config import now, today
-from .models import Document, Kind, Line, Member, Partner, Product, Shop, User
+from .config import local, now, today
+from .models import Document, DocumentEdit, Kind, Line, Member, Partner, Product, Shop, User
 from .money import MAX_MONEY, InputError, fmt_money, fmt_qty, fmt_som, line_total, parse_discount, price_from_total
 from .shops import audit, clean_name, lock_shop
 
@@ -132,9 +132,17 @@ async def create(
     doc.partner, doc.author = partner, user
     s.add(doc)
     await s.flush()
-    await s.refresh(doc, ["seq"])
+    await s.refresh(doc, ["seq", "edited_at"])
     audit(s, shop.id, user, f"№{doc.seq} {SHOP_NAMES[kind]}: {partner.name}, {fmt_som(total)}")
     return doc, True
+
+
+def stamp(doc: Document, sep: str = " ") -> str:
+    """Sana va yozilgan vaqti. Boshqa kunga yozilgan bo'lsa, qachon yozilgani alohida aytiladi."""
+    at = local(doc.created_at)
+    if at.date() == doc.doc_date:
+        return f"{at:%d.%m.%Y}{sep}{at:%H:%M}"
+    return f"{doc.doc_date:%d.%m.%Y}{sep}(ёзилди {at:%d.%m.%Y %H:%M})"
 
 
 def fingerprint(doc: Document) -> str:
@@ -172,7 +180,9 @@ async def update(
     await s.refresh(doc, ["lines"])
     doc.lines.extend(_lines(items))
     doc.discount, doc.total, doc.note, doc.doc_date = off, total, note, day
+    await s.merge(DocumentEdit(document_id=doc.id, at=now()))
     await s.flush()
+    await s.refresh(doc, ["edited_at"])
     return old_total
 
 

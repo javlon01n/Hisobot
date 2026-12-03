@@ -47,6 +47,18 @@ class Shop(Base):
     created_at: Mapped[datetime] = mapped_column(default=now)
 
 
+class ShopZone(Base):
+    """Do'kon tanlagan vaqt mintaqasi. Yozuv bo'lmasa, umumiy sozlama (TIMEZONE)."""
+    __tablename__ = "shop_zones"
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), primary_key=True)
+    zone: Mapped[str] = mapped_column(String(40))
+
+
+Shop.zone = column_property(
+    select(ShopZone.zone).where(ShopZone.shop_id == Shop.id).correlate_except(ShopZone).scalar_subquery(),
+    expire_on_flush=False)
+
+
 class ShopPayment(Base):
     """Do'konning platformaga to'lagan obunasi."""
 
@@ -135,6 +147,19 @@ Document.seq = column_property(
     select(func.count()).select_from(_earlier)
     .where(_earlier.c.shop_id == Document.shop_id, _earlier.c.id <= Document.id)
     .correlate_except(_earlier).scalar_subquery(),
+    expire_on_flush=False)
+
+
+class DocumentEdit(Base):
+    """Hujjat oxirgi marta qachon tahrirlangani."""
+    __tablename__ = "document_edits"
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), primary_key=True)
+    at: Mapped[datetime] = mapped_column(default=now)
+
+
+Document.edited_at = column_property(
+    select(DocumentEdit.at).where(DocumentEdit.document_id == Document.id)
+    .correlate_except(DocumentEdit).scalar_subquery(),
     expire_on_flush=False)
 
 

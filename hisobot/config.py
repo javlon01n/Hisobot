@@ -1,4 +1,5 @@
 import os
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -8,6 +9,12 @@ from dotenv import load_dotenv
 load_dotenv()
 TZ = ZoneInfo(os.getenv("TIMEZONE", "Asia/Tashkent"))
 UTC = ZoneInfo("UTC")
+# Hozirgi so'rov qaysi do'konniki bo'lsa, vaqt o'sha do'kon mintaqasida ko'rsatiladi.
+_zone: ContextVar[ZoneInfo] = ContextVar("zone", default=TZ)
+
+
+def use_zone(name: str | None) -> None:
+    _zone.set(ZoneInfo(name) if name else TZ)
 
 
 @dataclass(frozen=True)
@@ -33,8 +40,8 @@ def now() -> datetime:
 
 
 def today() -> date:
-    return datetime.now(TZ).date()
+    return datetime.now(_zone.get()).date()
 
 
 def local(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=UTC).astimezone(TZ)
+    return dt.replace(tzinfo=UTC).astimezone(_zone.get())

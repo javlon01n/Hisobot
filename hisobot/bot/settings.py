@@ -8,8 +8,8 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy import func, select
 
 from ..access import Denied, Perm, partner_document, require_member, require_partner, shop_partner
-from ..config import local
-from ..models import Audit, Member, Role
+from ..config import TZ, local, now
+from ..models import Audit, Member, Role, ShopZone
 from ..money import InputError
 from ..shops import audit, clean_name, registered, set_partner_phone
 from . import phone
@@ -25,13 +25,25 @@ class Edit(StatesGroup):
     question = State()
 
 
+ZONES = {
+    "Asia/Tashkent": "Тошкент", "Asia/Seoul": "Сеул", "Europe/Moscow": "Москва", "Asia/Almaty": "Алмати",
+    "Asia/Bishkek": "Бишкек", "Asia/Dushanbe": "Душанбе", "Europe/Istanbul": "Истанбул", "Asia/Dubai": "Дубай",
+}
+
+
+def zone_name(zone: str | None) -> str:
+    return ZONES.get(zone or TZ.key, zone or TZ.key)
+
+
 async def settings(event, s, user, shop_id: int) -> None:
     shop, _ = await require_member(s, user, shop_id, Perm.manage)
     await show(event, f"⚙️ <b>Созламалар</b>\n\nНоми: {esc(shop.name)}\n"
                f"Реквизитлар (PDF учун): {esc(shop.requisites or 'ёзилмаган')}\n"
+               f"Вақт: {zone_name(shop.zone)}, ҳозир {local(now()):%d.%m.%Y %H:%M}\n"
                f"Обуна: {shop.paid_until:%d.%m.%Y} гача", kb(
                    [btn("✏️ Номи", "sedit", shop.id, arg="name"),
                     btn("✏️ Реквизитлар", "sedit", shop.id, arg="requisites")],
+                   [btn("🕐 Вақт минтақаси", "szone", shop.id)],
                    [btn("🕘 Ўзгаришлар тарихи", "hist", shop.id)],
                    [btn("⬅️ Орқага", "sh", shop.id)]))
 
@@ -72,6 +84,24 @@ def make() -> Router:
         await s.commit()
         await settings(m, s, user, shop.id)
 
+    @r.callback_query(Cb.filter(F.do == "szone"))
+    async def zone(c: CallbackQuery, callback_data: Cb, s, user):
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.manage)
+        names = list(ZONES)
+        if not callback_data.arg:
+            await show(c, "🕐 Дўкон қайси шаҳар вақти билан ишлайди?\n\nЁзувлардаги соат шу вақтда кўринади.", kb(
+                *[[btn(f"{'✅ ' if z == (shop.zone or TZ.key) else ''}{t}", "szone", shop.id, arg=str(n))]
+                  for n, (z, t) in enumerate(ZONES.items())], [btn("⬅️ Орқага", "set", shop.id)]))
+            return
+        if callback_data.arg not in map(str, range(len(names))):
+            raise Denied("Бундай вақт минтақаси йўқ")
+        z = names[int(callback_data.arg)]
+        await s.merge(ShopZone(shop_id=shop.id, zone=z))
+        audit(s, shop.id, user, f"Вақт минтақаси: {ZONES[z]}")
+        await s.commit()
+        await s.refresh(shop, ["zone"])
+        await settings(c, s, user, shop.id)
+
     @r.callback_query(Cb.filter(F.do == "hist"))
     async def history(c: CallbackQuery, callback_data: Cb, s, user):
         shop, _ = await require_member(s, user, callback_data.shop, Perm.manage)
@@ -79,7 +109,7 @@ def make() -> Router:
         total = await s.scalar(select(func.count(Audit.id)).where(Audit.shop_id == shop.id))
         rows = await s.scalars(select(Audit).where(Audit.shop_id == shop.id)
                                .order_by(Audit.id.desc()).offset(page * PAGE).limit(PAGE))
-        lines = [f"{local(a.created_at):%d.%m %H:%M} {esc(a.user_name[:40])}: {esc(a.text[:200])}" for a in rows]
+        lines = [f"{local(a.created_at):%d.%m.%Y %H:%M} {esc(a.user_name[:40])}: {esc(a.text[:200])}" for a in rows]
         await show(c, "🕘 <b>Тарих</b>\n\n" + "\n\n".join(lines), kb(
             page_row("hist", shop.id, page, total), [btn("⬅️ Орқага", "set", shop.id)]))
 

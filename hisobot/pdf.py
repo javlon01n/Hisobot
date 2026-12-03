@@ -5,8 +5,8 @@ from pathlib import Path
 from fpdf import FPDF
 from fpdf.fonts import FontFace
 
-from .config import today
-from .documents import PARTNER_NAMES, SHOP_NAMES
+from .config import local, now
+from .documents import PARTNER_NAMES, SHOP_NAMES, stamp
 from .ledger import balance_for_shop, effect
 from .models import Document, Kind, Partner, Shop
 from .money import fmt_money, fmt_qty, fmt_som
@@ -50,7 +50,7 @@ class Page(FPDF):
         self.set_y(-14)
         self.set_font("F", "", 8)
         self.set_text_color(120)
-        self.cell(0, 6, f"{today():%d.%m.%Y}    {self.page_no()}-бет / {{nb}}", align="R")
+        self.cell(0, 6, f"{local(now()):%d.%m.%Y %H:%M}    {self.page_no()}-бет / {{nb}}", align="R")
         self.set_text_color(0)
 
     def sign(self, left: str, right: str) -> None:
@@ -80,7 +80,9 @@ def invoice(shop: Shop, doc: Document, before: int | None = None, after: int | N
     p = Page(shop)
     names = PARTNER_NAMES if for_partner else SHOP_NAMES
     p.text("B", 15, f"Ҳисоб-фактура №{doc.seq}", "C")
-    p.text("", 10, f"{doc.doc_date:%d.%m.%Y}", "C")
+    p.text("", 10, stamp(doc), "C")
+    if doc.edited_at:
+        p.text("", 9, f"Таҳрирланган: {local(doc.edited_at):%d.%m.%Y %H:%M}", "C")
     if doc.cancelled_at:
         p.set_text_color(190, 30, 30)
         p.text("B", 12, "БЕКОР ҚИЛИНГАН", "C")
@@ -137,7 +139,7 @@ def akt(shop: Shop, partner: Partner, st: Statement) -> bytes:
             text += f"\nЧегирма: {fmt_money(d.discount)}"
         if d.note:
             text += f"\nИзоҳ: {d.note}"
-        rows.append(([f"{d.doc_date:%d.%m.%Y}", text, *_cols(effect(d))], None))
+        rows.append(([stamp(d, "\n"), text, *_cols(effect(d))], None))
     rows.append(([("Давр айланмаси", 2), fmt_money(st.given), fmt_money(st.taken)], BOLD))
     rows.append(([("Охирги ҳисоб", 2), *_cols(st.closing)], BOLD))
     p.grid((22, 72, 30, 30), ("LEFT", "LEFT", "RIGHT", "RIGHT"), rows)
@@ -160,7 +162,7 @@ def deals(shop: Shop, start, end, docs: list[Document]) -> bytes:
             text += f"\n{x.name}: {fmt_qty(x.qty, x.unit)} × {fmt_money(x.price)} = {fmt_money(x.total)}"
         if d.note:
             text += f"\nИзоҳ: {d.note}"
-        rows.append(([f"{d.doc_date:%d.%m.%Y}", text, d.partner.name, fmt_money(d.total)], None))
+        rows.append(([stamp(d, "\n"), text, d.partner.name, fmt_money(d.total)], None))
     for k, name in SHOP_NAMES.items():
         rows.append(([(f"Жами: {name}", 3), fmt_money(sum(d.total for d in docs if Kind(d.kind) == k))], BOLD))
     p.grid((22, 72, 30, 30), ("LEFT", "LEFT", "LEFT", "RIGHT"), rows)

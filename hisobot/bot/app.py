@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ..access import Denied
+from ..config import use_zone
 from ..models import User
 from ..money import InputError
 from .ui import LAST, drop
@@ -25,6 +26,7 @@ class Context(BaseMiddleware):
 
     async def __call__(self, handler, event, data):
         tg = event.from_user
+        use_zone(None)
         async with self.sessions() as s:
             user = await s.scalar(select(User).where(User.telegram_id == tg.id))
             if not user:

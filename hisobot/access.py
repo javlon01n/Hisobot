@@ -9,7 +9,7 @@ from enum import StrEnum
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .config import now, today
+from .config import now, today, use_zone
 from .models import Document, Member, Partner, Role, Shop, User
 
 TRIAL_DAYS = 14
@@ -88,6 +88,7 @@ async def require_member(
     for shop, member in await memberships(s, user):
         if shop.id != shop_id:
             continue
+        use_zone(shop.zone)
         if perm and perm not in ROLE_PERMS[Role(member.role)]:
             raise Denied("Бу амал учун рухсатингиз йўқ")
         if perm in (Perm.write, Perm.catalog) and not can_write(shop):
@@ -100,6 +101,7 @@ async def require_partner(s: AsyncSession, user: User, partner_id: int) -> tuple
     """Hamkor sifatida faqat o'z hisobi."""
     for shop, partner in await partnerships(s, user):
         if partner.id == partner_id:
+            use_zone(shop.zone)
             return shop, partner
     raise Denied("Бу ҳисобга рухсатингиз йўқ")
 

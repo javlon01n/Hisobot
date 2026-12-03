@@ -1,8 +1,11 @@
+from zoneinfo import ZoneInfo
+
 from sqlalchemy import select
 
 from hisobot.models import Document, Member
 from test_bot import CLIENT, HELPER, MAIN, PHONES, STRANGER, open_shop, t  # noqa: F401
 from test_docs import pay, ready
+from test_reports import pdf_text
 
 
 async def test_settings_and_history(t):
@@ -84,3 +87,36 @@ async def test_admin_name_and_link(t):
     await t.press(MAIN, "mnew", shop)
     await t.say(MAIN, f"Вали {PHONES[HELPER]}")
     assert "Вали" in await t.press(MAIN, "mrole", arg="cashier")
+
+
+async def test_time_and_zone(t):
+    """Yozuv vaqti daqiqasigacha, do'kon tanlagan mintaqada: admin, hamkor va fayllarda bir xil."""
+    shop, pid = await ready(t)
+    await pay(t, shop, pid, "pay_out", "500")
+    doc, made = await t.scalar(select(Document.id)), await t.scalar(select(Document.created_at))
+
+    def at(zone):
+        return f"{made.replace(tzinfo=ZoneInfo('UTC')).astimezone(ZoneInfo(zone)):%d.%m.%Y %H:%M}"
+
+    assert "Тошкент" in await t.press(MAIN, "set", shop)
+    assert "рухсатингиз йўқ" in await t.press(STRANGER, "szone", shop, arg="1")
+    assert "йўқ" in await t.press(MAIN, "szone", shop, arg="99")
+    for n, zone in ((1, "Asia/Seoul"), (0, "Asia/Tashkent")):
+        assert "ҳозир" in await t.press(MAIN, "szone", shop, arg=str(n))
+        async with t.sessions() as s:
+            d = await s.get(Document, doc)
+            d.doc_date = made.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo(zone)).date()
+            await s.commit()
+        for who, do, sh, i in ((MAIN, "d", shop, doc), (MAIN, "dl", shop, pid), (MAIN, "all", shop, 0),
+                               (CLIENT, "cd", pid, doc), (CLIENT, "cdl", 0, pid)):
+            out = await t.press(who, do, sh, i)
+            assert at(zone) in out and "Таҳрирланган" not in out
+    await t.press(MAIN, "dedit", shop, doc)
+    await t.press(MAIN, "dask", arg="day")
+    await t.press(MAIN, "dday", arg="20251201")
+    await t.press(MAIN, "dsave")
+    out = await t.press(CLIENT, "cd", pid, doc)
+    assert "Таҳрирланган: " in out and f"01.12.2025 (ёзилди {at('Asia/Tashkent')})" in out
+    await t.press(MAIN, "dpdf", shop, doc)
+    text = pdf_text(t)
+    assert "Таҳрирланган" in text and at("Asia/Tashkent") in text
