@@ -14,7 +14,7 @@ from ..access import (
 )
 from ..models import Kind
 from ..money import fmt_money, fmt_qty, fmt_som
-from .ui import Cb, btn, esc, kb, show
+from .ui import amount, Cb, btn, esc, kb, show
 
 PERIODS = {"month": "Бу ой", "prev": "Ўтган ой", "year": "Йил бошидан"}
 
@@ -43,9 +43,9 @@ async def send_akt(event, shop, p, dates, for_partner: bool) -> None:
     word = ledger.balance_for_partner if for_partner else ledger.balance_for_shop
     await m.answer(
         f"📊 <b>Солиштирма далолатнома</b>, {esc(shop.name if for_partner else p.name)}\n"
-        f"{start:%d.%m.%Y} – {end:%d.%m.%Y}\n\nБошида: {word(st.opening)}\n"
-        f"Дўкон берди: {fmt_som(st.given)}\nДўкон олди: {fmt_som(st.taken)}\n"
-        f"Охирида: <b>{word(st.closing)}</b>\nҲужжатлар: {len(st.docs)}")
+        f"{start:%d.%m.%Y} – {end:%d.%m.%Y}\n\nБошида: {amount(word(st.opening))}\n\n"
+        f"Дўкон берди:\n<b>{fmt_som(st.given)}</b>\n\nДўкон олди:\n<b>{fmt_som(st.taken)}</b>\n\n"
+        f"Охирида: {amount(word(st.closing))}\n\nҲужжатлар: {len(st.docs)}")
     await send_pdf(event, data, f"dalolatnoma-{start:%Y%m%d}-{end:%Y%m%d}.pdf")
 
 
@@ -61,12 +61,12 @@ async def report(event, s, user, shop_id: int, code: str) -> None:
     start, end = R.period(code)
     t = await R.turnover(s, shop.id, start, end)
     out = [f"📈 <b>{esc(shop.name)}</b>\n{start:%d.%m.%Y} – {end:%d.%m.%Y}",
-           "\n".join(f"{D.SHOP_NAMES[k]}: <b>{fmt_money(v)}</b>" for k, v in t.items())]
+           "\n\n".join(f"{D.SHOP_NAMES[k]}:\n<b>{fmt_som(v)}</b>" for k, v in t.items())]
     for kind, title in ((Kind.purchase, "Энг кўп олинган"), (Kind.sale, "Энг кўп сотилган")):
         top = await R.top_products(s, shop.id, kind, start, end)
         if top:
             out.append(f"<b>{title}:</b>\n" + "\n".join(
-                f"{esc(n)}: {fmt_qty(q, u)}, {fmt_money(v)} сўм" for n, u, q, v in top))
+                f"{esc(n)}, {fmt_qty(q, u)}\n<b>{fmt_money(v)} сўм</b>" for n, u, q, v in top))
     await show(event, "\n\n".join(out), kb(
         [btn("Бугун", "rep", shop.id, arg="day"), btn("Бу ой", "rep", shop.id, arg="month")],
         [btn("Ўтган ой", "rep", shop.id, arg="prev"), btn("Йил бошидан", "rep", shop.id, arg="year")],
@@ -79,8 +79,8 @@ async def debts(event, s, user, shop_id: int) -> None:
     out = ["💰 <b>Қарздорлар</b>"]
     for title, sign in (("Менга қарздор", 1), ("Мен қарздорман", -1)):
         part = sorted(((b * sign, p) for p, b in rows if b * sign > 0), key=lambda x: -x[0])
-        out.append(f"<b>{title}: {fmt_som(sum(b for b, _ in part))}</b>\n" + "\n".join(
-            [f"{esc(p.name)}: {fmt_money(b)}" for b, p in part[:15]]
+        out.append(f"{title}, жами:\n<b>{fmt_som(sum(b for b, _ in part))}</b>\n\n" + "\n".join(
+            [f"{esc(p.name)}\n<b>{fmt_money(b)}</b>" for b, p in part[:15]]
             + ([f"... яна {len(part) - 15} та"] if len(part) > 15 else [])))
     await show(event, "\n\n".join(out), kb([btn("⬅️ Орқага", "rep", shop.id, arg="month")]))
 

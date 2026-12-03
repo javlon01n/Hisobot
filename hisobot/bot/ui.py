@@ -42,6 +42,12 @@ CONTACT_KB = ReplyKeyboardMarkup(
 )
 
 
+def amount(text: str) -> str:
+    """«Жами: 500 сўм» -> so'z bir qatorda, summa alohida qatorda qalin."""
+    label, sep, value = text.rpartition(": ")
+    return f"{label}:\n<b>{value}</b>" if sep else f"<b>{text}</b>"
+
+
 LAST: dict[int, int] = {}  # chat -> botning oxirgi ekrani (xabar raqami)
 
 
@@ -77,4 +83,4 @@ def page_row(do: str, shop: int, page: int, total: int) -> list[InlineKeyboardBu
     return row
 
 
-__all__ = ["CONTACT_KB", "Cb", "LAST", "PAGE", "btn", "drop", "esc", "kb", "page_row", "show"]
+__all__ = ["CONTACT_KB", "Cb", "LAST", "PAGE", "amount", "btn", "drop", "esc", "kb", "page_row", "show"]
