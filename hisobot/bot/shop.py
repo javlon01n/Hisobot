@@ -8,9 +8,7 @@ from .. import documents as D
 from .. import ledger, paid, sides
 from .. import profit as P
 from .. import reports as R
-from ..access import (
-    ROLE_PERMS, Perm, can_write, in_grace, memberships, partnerships, require_member, shop_partner,
-)
+from ..access import ROLE_PERMS, Perm, can_write, in_grace, require_member, shop_partner
 from ..models import Kind, Role
 from ..money import InputError, fmt_money, fmt_som, norm_phone, parse_money, words
 from ..parse import parse_line, split_phone
@@ -85,37 +83,22 @@ async def panel(event, s, user, shop_id: int, side: str = sides.CUSTOMER) -> Non
         text += "\n\n⛔️ Янги ёзув киритиш ёпилган. Эски маълумотлар кўринади."
     if can_write(shop):
         text += "\n\n✍️ Тез ёзиш учун шу ерга ёзинг: <b>Гўшт 2 кг 145000</b>"
-    write = can_write(shop)
-    if buy:
-        rows = [*([[btn(TITLES[k], "go", shop.id, arg=k)] for k in ACTIONS[side]] if write else []),
-                [btn(f"{PEOPLE[side]} ва қарзлар", "pl", shop.id, arg=side)],
-                [btn("🧾 Харид ёзувлари", "all", shop.id, arg=side)],
-                [btn("📈 Харид ҳисоботи", "rep", shop.id, 2, "month")] if Perm.reports in perms else [],
-                [btn("🧺 Партиялар", "lots", shop.id)] if Perm.reports in perms else [],
-                [btn("🏠 Бош саҳифа", "sh", shop.id)]]
-    else:
-        rows = [[btn("📤 Сотув", "go", shop.id, arg="sale")] if write else [],
-                [btn("📥 Харид", "buy", shop.id)],
-                [btn("💵 Пул", "go", shop.id, arg="pay")] if write else [],
-                [btn("↩️ Қайтариш", "go", shop.id, arg="ret")] if write else [],
-                [btn("👥 Мижозлар ва қарзлар", "pl", shop.id, arg=side)],
-                [btn("☰ Яна", "more", shop.id)]]
-    await show(event, text, kb(*rows))
-
-
-async def more(event, s, user, shop_id: int) -> None:
-    """Bosh sahifaga sig'magan, kamroq ishlatiladigan bo'limlar."""
-    shop, m = await require_member(s, user, shop_id)
-    perms = ROLE_PERMS[Role(m.role)]
-    see, manage = Perm.reports in perms, Perm.manage in perms
-    await show(event, f"☰ <b>Яна</b>\n{esc(shop.name)}", kb(
-        [btn("🧾 Сотув ёзувлари", "all", shop.id, arg=sides.CUSTOMER)],
-        *([[btn("📈 Сотув ҳисоботи", "rep", shop.id, 1, "month")], [btn("💹 Соф фойда", "prof", shop.id, arg="month")],
-           [btn("💸 Харажатлар", "exp", shop.id)], [btn("🧺 Партиялар", "lots", shop.id)],
-           [btn("📦 Товарлар: қолдиқ ва таннарх", "stock", shop.id)]] if see else []),
-        *([[btn("🔑 Админлар", "ml", shop.id)], [btn("⚙️ Созламалар", "set", shop.id)]] if manage else []),
-        [btn("🔄 Бошқа дўкон", "home")] if len(await memberships(s, user)) + len(await partnerships(s, user)) > 1 else [],
-        [btn("🏠 Бош саҳифа", "sh", shop.id)]))
+    await show(event, text, kb(
+        *([[btn(TITLES[k], "go", shop.id, arg=k)] for k in ACTIONS[side]] if can_write(shop) else []),
+        [btn(f"{PEOPLE[side]} ва қарзлар", "pl", shop.id, arg=side)],
+        [btn("🧾 Харид ёзувлари" if buy else "🧾 Сотув ёзувлари", "all", shop.id, arg=side)],
+        [btn("📈 Харид ҳисоботи" if buy else "📈 Сотув ҳисоботи", "rep", shop.id, 2 if buy else 1, "month")]
+        if Perm.reports in perms else [],
+        [btn("💹 Соф фойда", "prof", shop.id, arg="month")] if Perm.reports in perms and not buy else [],
+        [btn("💸 Харажатлар", "exp", shop.id)] if Perm.reports in perms and not buy else [],
+        [btn("🧺 Партиялар", "lots", shop.id)] if Perm.reports in perms else [],
+        [btn("📦 Товарлар: қолдиқ ва таннарх", "stock", shop.id)] if Perm.reports in perms and not buy else [],
+        *([[btn("🏠 Сотув, бош саҳифа", "sh", shop.id)]] if buy else [
+            [btn("📥 Харид бўлими", "buy", shop.id)],
+            [btn("🔑 Админлар", "ml", shop.id)] if Perm.manage in perms else [],
+            [btn("⚙️ Созламалар", "set", shop.id)] if Perm.manage in perms else [],
+            [btn("🏠 Бош саҳифа", "home")]]),
+    ))
 
 
 async def partner_list(event, s, user, shop_id: int, page: int = 0, only: str = "", find: str = "") -> None:
@@ -218,15 +201,10 @@ phone.STATES |= {Add.m_name.state, Add.p_name.state}  # bu yerda yuborilgan kont
 def make() -> Router:
     r = Router()
 
-    @r.callback_query(Cb.filter(F.do == "sh"))
+    @r.callback_query(Cb.filter(F.do.in_({"sh", "more"})))
     async def open_panel(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         await state.clear()
         await panel(c, s, user, callback_data.shop)
-
-    @r.callback_query(Cb.filter(F.do == "more"))
-    async def open_more(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
-        await state.clear()
-        await more(c, s, user, callback_data.shop)
 
     @r.callback_query(Cb.filter(F.do == "buy"))
     async def open_buy(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):

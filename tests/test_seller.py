@@ -341,7 +341,7 @@ async def test_walk_in_can_pay_debt(t):
     assert "Ҳисоб тенг" in await t.press(MAIN, "dsave")
 
 
-async def test_home_is_short_and_delete_asks(t):
+async def test_home_has_all_and_delete_asks(t):
     shop, _ = await ready(t)
 
     def labels():
@@ -349,12 +349,10 @@ async def test_home_is_short_and_delete_asks(t):
                 for b in row]
 
     await t.press(MAIN, "sh", shop)
-    assert labels() == ["📤 Сотув", "📥 Харид", "💵 Пул", "↩️ Қайтариш", "👥 Мижозлар ва қарзлар", "☰ Яна"]
-    await t.press(MAIN, "more", shop)
-    assert {"💹 Соф фойда", "💸 Харажатлар", "🔑 Админлар", "⚙️ Созламалар"} <= set(labels())
+    assert {"📥 Харид бўлими", "🧾 Сотув ёзувлари", "🧺 Партиялар", "💹 Соф фойда", "💸 Харажатлар", "🔑 Админлар", "⚙️ Созламалар"} <= set(labels())
     await add_helper(t, shop, "cashier")
     await t.press(HELPER, "more", shop)
-    assert labels() == ["🧾 Сотув ёзувлари", "🏠 Бош саҳифа"]
+    assert "📥 Харид бўлими" in labels() and not {"💹 Соф фойда", "🔑 Админлар"} & set(labels())
     mid = await t.scalar(select(Member.id).order_by(Member.id.desc()))
     assert "Ростдан ўчирилсинми" in await t.press(MAIN, "mdel", shop, mid)
     assert await t.scalar(select(Member.active).where(Member.id == mid))
