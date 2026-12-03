@@ -7,7 +7,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from .. import documents as D
-from .. import ledger, pdf
+from .. import ledger, pdf, xlsx
 from .. import reports as R
 from ..access import (
     Perm, partner_document, require_member, require_partner, shop_document, shop_partner,
@@ -38,15 +38,18 @@ def period_kb(do: str, shop: int, pid: int, back):
 async def send_akt(event, shop, p, dates, for_partner: bool) -> None:
     s, start, end = dates
     st = await R.statement(s, p, start, end)
-    data = await asyncio.to_thread(pdf.akt, shop, p, st)
-    m = event if isinstance(event, Message) else event.message
     word = ledger.balance_for_partner if for_partner else ledger.balance_for_shop
-    await m.answer(
+    do, shop_id, back = ("cakf", 0, btn("⬅️ Орқага", "cl", id=p.id)) if for_partner else (
+        "akf", shop.id, btn("⬅️ Орқага", "p", shop.id, p.id))
+    dates_ = f"{start:%Y%m%d}{end:%Y%m%d}"
+    await show(
+        event,
         f"📊 <b>Солиштирма далолатнома</b>, {esc(shop.name if for_partner else p.name)}\n"
         f"{start:%d.%m.%Y} – {end:%d.%m.%Y}\n\nБошида: {amount(word(st.opening))}\n\n"
         f"Дўкон берди:\n<b>{fmt_som(st.given)}</b>\n\nДўкон олди:\n<b>{fmt_som(st.taken)}</b>\n\n"
-        f"Охирида: {amount(word(st.closing))}\n\nҲужжатлар: {len(st.docs)}")
-    await send_pdf(event, data, f"dalolatnoma-{start:%Y%m%d}-{end:%Y%m%d}.pdf")
+        f"Охирида: {amount(word(st.closing))}\n\nҲужжатлар: {len(st.docs)}",
+        kb([btn("📥 PDF", do, shop_id, p.id, f"p{dates_}")],
+           [btn("📗 Excel", do, shop_id, p.id, f"x{dates_}")], [back]))
 
 
 async def target(s, user, client: bool, shop_id: int, pid: int):
@@ -75,6 +78,7 @@ async def report(event, s, user, shop_id: int, code: str) -> None:
         [btn("7 кун", "rep", shop.id, arg="week")],
         [btn("Бугун", "rep", shop.id, arg="day"), btn("Бу ой", "rep", shop.id, arg="month")],
         [btn("Ўтган ой", "rep", shop.id, arg="prev"), btn("Йил бошидан", "rep", shop.id, arg="year")],
+        [btn("📥 PDF", "repp", shop.id, arg=code), btn("📗 Excel", "repx", shop.id, arg=code)],
         [btn("💰 Қарздорлар", "debt", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
 
@@ -116,6 +120,28 @@ def make() -> Router:
             await show(c, "Даврни ёзинг. Масалан: 01.12.2026-31.12.2026", kb([back]))
         else:
             await send_akt(c, shop, p, (s, *R.period(callback_data.arg)), client)
+
+    @r.callback_query(Cb.filter(F.do.in_({"akf", "cakf"}) & F.arg.regexp(r"^[px][0-9]{16}$")))
+    async def akt_file(c: CallbackQuery, callback_data: Cb, s, user):
+        client = callback_data.do == "cakf"
+        shop, p = await target(s, user, client, callback_data.shop, callback_data.id)
+        a = callback_data.arg
+        start, end = R.parse_period("-".join(f"{x[6:]}.{x[4:6]}.{x[:4]}" for x in (a[1:9], a[9:])))
+        st = await R.statement(s, p, start, end)
+        name = f"dalolatnoma-{start:%Y%m%d}-{end:%Y%m%d}"
+        if a[0] == "p":
+            await send_pdf(c, await asyncio.to_thread(pdf.akt, shop, p, st), f"{name}.pdf")
+        else:
+            await send_pdf(c, await asyncio.to_thread(xlsx.statement, shop, p, st, client), f"{name}.xlsx")
+
+    @r.callback_query(Cb.filter(F.do.in_({"repp", "repx"})))
+    async def report_file(c: CallbackQuery, callback_data: Cb, s, user):
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.reports)
+        start, end = R.period(callback_data.arg)
+        docs = await R.deals(s, shop.id, start, end)
+        make_, ext = (pdf.deals, "pdf") if callback_data.do == "repp" else (xlsx.deals, "xlsx")
+        await send_pdf(c, await asyncio.to_thread(make_, shop, start, end, docs),
+                       f"hisobot-{start:%Y%m%d}-{end:%Y%m%d}.{ext}")
 
     @r.message(Ask.dates, F.text)
     async def own_dates(m: Message, s, user, state: FSMContext):
