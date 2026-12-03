@@ -1,8 +1,8 @@
 from datetime import date, datetime
 from enum import StrEnum
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, String, UniqueConstraint
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, String, UniqueConstraint, func, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column, relationship
 
 from .config import now
 
@@ -115,6 +115,15 @@ class Document(Base):
     lines: Mapped[list["Line"]] = relationship(lazy="selectin", order_by="Line.id")
     partner: Mapped[Partner] = relationship(lazy="selectin")
     author: Mapped[User] = relationship(lazy="selectin", foreign_keys=[author_id])
+
+
+# Do'kondagi tartib raqami: №1, №2, ... Hujjat o'chirilmaydi, shuning uchun raqam hech qachon o'zgarmaydi.
+_earlier = Document.__table__.alias()
+Document.seq = column_property(
+    select(func.count()).select_from(_earlier)
+    .where(_earlier.c.shop_id == Document.shop_id, _earlier.c.id <= Document.id)
+    .correlate_except(_earlier).scalar_subquery(),
+    expire_on_flush=False)
 
 
 class Line(Base):

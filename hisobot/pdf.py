@@ -79,7 +79,7 @@ def invoice(shop: Shop, doc: Document, before: int | None = None, after: int | N
             for_partner: bool = False) -> bytes:
     p = Page(shop)
     names = PARTNER_NAMES if for_partner else SHOP_NAMES
-    p.text("B", 15, f"Ҳисоб-фактура {doc.number}", "C")
+    p.text("B", 15, f"Ҳисоб-фактура №{doc.seq}", "C")
     p.text("", 10, f"{doc.doc_date:%d.%m.%Y}", "C")
     if doc.cancelled_at:
         p.set_text_color(190, 30, 30)
@@ -130,7 +130,7 @@ def akt(shop: Shop, partner: Partner, st: Statement) -> bytes:
     rows = [(["Сана", "Ҳужжат", "Дўкон берди", "Дўкон олди"], None),
             ([("Бошланғич ҳисоб", 2), *_cols(st.opening)], BOLD)]
     for d in st.docs:
-        text = f"{d.number}, {SHOP_NAMES[Kind(d.kind)]}"
+        text = f"№{d.seq}, {SHOP_NAMES[Kind(d.kind)]}"
         for x in d.lines:
             text += f"\n{x.name}: {fmt_qty(x.qty, x.unit)} × {fmt_money(x.price)} = {fmt_money(x.total)}"
         if d.discount:
@@ -155,7 +155,7 @@ def deals(shop: Shop, start, end, docs: list[Document]) -> bytes:
     p.ln(2)
     rows = [(["Сана", "Ҳужжат", "Ҳамкор", "Сумма"], None)]
     for d in docs:
-        text = f"{d.number}, {SHOP_NAMES[Kind(d.kind)]}"
+        text = f"№{d.seq}, {SHOP_NAMES[Kind(d.kind)]}"
         for x in d.lines:
             text += f"\n{x.name}: {fmt_qty(x.qty, x.unit)} × {fmt_money(x.price)} = {fmt_money(x.total)}"
         if d.note:

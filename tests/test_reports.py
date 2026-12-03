@@ -78,7 +78,7 @@ async def test_invoice_pdf(t):
     text = pdf_text(t)
     assert "Олдинги ҳисоб: Қассоб <Сардор>га дўкон қарздор: 2 000 600" in text
     assert "Янги ҳисоб: Қассоб <Сардор>га дўкон қарздор: 7 067 800" in text
-    assert "Ҳисоб-фактура К-000001" in text and "25,15 кг" in text and "5 067 200" in text
+    assert "Ҳисоб-фактура №1" in text and "25,15 кг" in text and "5 067 200" in text
     await t.press(CLIENT, "cdpdf", pid, doc)
     assert "Сиздан олинди" in pdf_text(t)
 

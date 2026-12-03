@@ -254,3 +254,17 @@ async def test_lists_show_full_text(t):
     assert "Тўлов: пул бердим: 500" in await t.press(MAIN, "dl", shop, pid)
     assert "Сизга пул тўланди: 500" in await t.press(CLIENT, "cdl", id=pid)
     assert "2 000 100 сўм" in await t.press(MAIN, "pl", shop)
+
+
+async def test_numbers_go_in_order(t):
+    """Tartib raqami do'kon bo'yicha ketma-ket, turi va bekor qilinganiga qaramay o'zgarmaydi."""
+    shop, pid = await ready(t)
+    await pay(t, shop, pid, "pay_out", "500")
+    await reference(t, shop, pid)
+    assert "№2" in await t.press(MAIN, "dsave")
+    await pay(t, shop, pid, "pay_out", "700")
+    ids = [await t.scalar(select(Document.id).order_by(Document.id).offset(n)) for n in range(3)]
+    await t.press(MAIN, "dcan2", shop, ids[0])
+    for n, i in enumerate(ids, 1):
+        assert f"№{n}" in await t.press(MAIN, "d", shop, i)
+        assert f"№{n}" in await t.press(CLIENT, "cd", pid, i)

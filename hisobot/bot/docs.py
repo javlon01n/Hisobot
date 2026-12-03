@@ -65,7 +65,7 @@ def items_text(items) -> str:
 def doc_text(doc, shop_name: str, for_partner: bool) -> str:
     names = D.PARTNER_NAMES if for_partner else D.SHOP_NAMES
     out = [f"🏪 {esc(shop_name)}"] if for_partner else [f"👤 {esc(doc.partner.name)}"]
-    out.append(f"📄 <b>{doc.number}</b>, {doc.doc_date:%d.%m.%Y}\n<b>{names[Kind(doc.kind)]}</b>")
+    out.append(f"🧾 <b>№{doc.seq}</b>, {doc.doc_date:%d.%m.%Y}\n<b>{names[Kind(doc.kind)]}</b>")
     if doc.cancelled_at:
         out.append(f"❌ <b>БЕКОР ҚИЛИНГАН</b> ({local(doc.cancelled_at):%d.%m.%Y %H:%M})")
     if doc.lines:
@@ -401,7 +401,7 @@ async def payable(s, user, shop_id: int, doc_id: int):
 
 
 async def ask_method(event, shop, doc, value: int) -> None:
-    await show(event, f"💰 Тўлов, {doc.number}:\n<b>{fmt_som(value)}</b>\n\nПул қандай тўланди?", kb(
+    await show(event, f"💰 Тўлов, №{doc.seq}:\n<b>{fmt_som(value)}</b>\n\nПул қандай тўланди?", kb(
         *[[btn(x, "dpay2", shop.id, doc.id, f"{value}-{n}")] for n, x in enumerate(METHOD_LABELS)],
         [btn("⬅️ Орқага", "d", shop.id, doc.id)]))
 
@@ -489,7 +489,7 @@ def make() -> Router:
         kind = Kind.pay_in if Kind(doc.kind) == Kind.sale else Kind.pay_out
         # Bitta hujjatga bu yerdan bitta to'lov: tugma ikki marta bosilsa ham takror yozilmaydi.
         paid, created = await D.create(s, user, shop, doc.partner, kind, f"pay-{doc.id}", (), value, "",
-                                       f"{METHODS[n]}, {doc.number} учун")
+                                       f"{METHODS[n]}, №{doc.seq} учун")
         await s.commit()
         if not created:
             raise InputError("Бу ҳужжатнинг тўлови аввал ёзилган. Яна тўлов: «Пул олдим / бердим»")
@@ -748,7 +748,7 @@ def make() -> Router:
     async def confirm(c: CallbackQuery, callback_data: Cb, s, user):
         shop, _ = await require_member(s, user, callback_data.shop, Perm.write)
         doc = await shop_document(s, shop.id, callback_data.id)
-        await show(c, f"{doc.number} бекор қилинсинми?\n\n<b>{fmt_som(doc.total)}</b>\n\nҲужжат тарихда қолади.", kb(
+        await show(c, f"№{doc.seq} бекор қилинсинми?\n\n<b>{fmt_som(doc.total)}</b>\n\nҲужжат тарихда қолади.", kb(
             [btn("Ҳа, бекор қилинсин", "dcan2", shop.id, doc.id)], [btn("Йўқ", "d", shop.id, doc.id)]))
 
     @r.callback_query(Cb.filter(F.do == "dcan2"))

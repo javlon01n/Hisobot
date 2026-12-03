@@ -123,7 +123,8 @@ async def create(
     doc.partner, doc.author = partner, user
     s.add(doc)
     await s.flush()
-    audit(s, shop.id, user, f"{doc.number} {SHOP_NAMES[kind]}: {partner.name}, {fmt_som(total)}")
+    await s.refresh(doc, ["seq"])
+    audit(s, shop.id, user, f"№{doc.seq} {SHOP_NAMES[kind]}: {partner.name}, {fmt_som(total)}")
     return doc, True
 
 
@@ -148,12 +149,12 @@ async def update(
         raise InputError("Ҳужжат бу орада ўзгарган. Уни қайта очинг.")
     off, total = await _check(s, shop.id, Kind(doc.kind), items, amount, discount)
     old_total = doc.total
-    audit(s, shop.id, user, f"{doc.number} таҳрирланди: {fmt_som(old_total)} ўрнига {fmt_som(total)}. "
+    audit(s, shop.id, user, f"№{doc.seq} таҳрирланди: {fmt_som(old_total)} ўрнига {fmt_som(total)}. "
           f"Эски сана {doc.doc_date:%d.%m.%Y}, чегирма {fmt_som(doc.discount)}")
     if doc.note:
-        audit(s, shop.id, user, f"{doc.number} эски изоҳ: {doc.note}")
+        audit(s, shop.id, user, f"№{doc.seq} эски изоҳ: {doc.note}")
     for x in doc.lines:
-        audit(s, shop.id, user, f"{doc.number} эски қатор: {x.name}, {fmt_qty(x.qty, x.unit)} × "
+        audit(s, shop.id, user, f"№{doc.seq} эски қатор: {x.name}, {fmt_qty(x.qty, x.unit)} × "
               f"{fmt_money(x.price)} = {fmt_money(x.total)}")
     for x in list(doc.lines):
         await s.delete(x)
@@ -171,7 +172,7 @@ async def cancel(s: AsyncSession, user: User, member: Member, doc: Document) -> 
     if not can_cancel(member, user, doc):
         raise Denied("Бу ҳужжатни бекор қила олмайсиз")
     doc.cancelled_at, doc.cancelled_by = now(), user.id
-    audit(s, doc.shop_id, user, f"{doc.number} бекор қилинди, {fmt_som(doc.total)}")
+    audit(s, doc.shop_id, user, f"№{doc.seq} бекор қилинди, {fmt_som(doc.total)}")
 
 
 async def listing(s: AsyncSession, partner: Partner, page: int, size: int):

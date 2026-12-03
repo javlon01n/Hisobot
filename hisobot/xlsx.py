@@ -78,14 +78,14 @@ def _som(tiyin: int) -> Decimal:
 
 def _deal(d: Document, names) -> list[list]:
     """Bitta hujjat: har tovar alohida qatorda, hujjat jami faqat birinchi qatorda."""
-    head = [f"{d.doc_date:%d.%m.%Y}", d.number, names[Kind(d.kind)]]
+    head = [f"{d.doc_date:%d.%m.%Y}", d.seq, names[Kind(d.kind)]]
     lines = [[x.name, Decimal(x.qty) / 1000, x.unit, _som(x.price), _som(x.total)] for x in d.lines] or [[None] * 5]
     note = "; ".join(x for x in (f"Чегирма {_som(d.discount):f} сўм" if d.discount else "", d.note or "") if x)
     return [(head if n == 0 else [None] * 3) + line + ([_som(d.total), note] if n == 0 else [None, None])
             for n, line in enumerate(lines)]
 
 
-DEAL = ["Сана", "Ҳужжат", "Тури", "Товар", "Миқдор", "Бирлик", "Нарх", "Сумма", "Ҳужжат жами", "Изоҳ"]
+DEAL = ["Сана", "№", "Тури", "Товар", "Миқдор", "Бирлик", "Нарх", "Сумма", "Ҳужжат жами", "Изоҳ"]
 WIDTHS = [12, 12, 24, 26, 10, 9, 14, 16, 16, 28]
 
 
