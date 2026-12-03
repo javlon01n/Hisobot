@@ -193,14 +193,14 @@ async def product_card(event, s, user, shop_id: int, pid: int) -> None:
         how = "шу товар партияси нархи"
     old = [y for y in b.waiting if y.product_id == p.id]
     await show(event, f"📦 <b>{esc(p.name)}</b>\n\n{stock_text(b, p)}\n\n{cost_text(b, p)}\n<i>Қаердан: {how}</i>\n\n"
-                      + (f"🕰 Партиядан олдин сотилган: <b>{fmt_som(sum(y.revenue for y in old))}</b>\n"
-                         f"Эски қолдиқ таннархи: <b>{fmt_som(b.old_cost[p.id]) if p.id in b.old_cost else 'ёзилмаган'}</b>\n\n"
+                      + (f"💵 Партиясиз сотилган: <b>{fmt_som(sum(y.revenue for y in old))}</b>\n"
+                         f"Олинган нархи (1 {p.unit}): <b>{fmt_som(b.old_cost[p.id]) if p.id in b.old_cost else 'ёзилмаган'}</b>\n\n"
                          if old else "") +
                       "Бутун олиб, майдалаб сотсангиз (масалан мол олиб, лаҳм сотсангиз), "
                       "«Бошқа товардан» ни босиб, олинган товарни танланг.", kb(
         [btn("🔗 Бошқа товардан олинади", "psrc", shop.id, p.id)],
         [btn("✏️ Таннархни ўзим ёзаман", "pcost", shop.id, p.id)],
-        [btn("🕰 Эски қолдиқ таннархи", "pold", shop.id, p.id)] if old else [],
+        [btn("💵 Партиясиз сотилганининг олинган нархи", "pold", shop.id, p.id)] if old else [],
         [btn("🔄 Ўз харидидан ҳисобланг", "pauto", shop.id, p.id)] if p.id in b.manual or p.id in b.sources else [],
         [btn(f"📏 Ўлчови: {p.unit}, ўзгартириш", "punit", shop.id, p.id)],
         [btn("📦 Товарлар", "stock", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
@@ -335,7 +335,7 @@ def make() -> Router:
         p = await D.product(s, shop.id, callback_data.id)
         await state.set_state(Cost.old)
         await state.set_data({"shop": shop.id, "product": p.id})
-        await show(c, f"📦 {esc(p.name)}\n\nПартия келмасдан олдин сотилганининг 1 {p.unit} таннархи қанча эди? "
+        await show(c, f"📦 {esc(p.name)}\n\nПартиясиз сотилганини ўзингиз қанчага олгансиз? 1 {p.unit} нархини ёзинг. "
                       "Янги партияга таъсир қилмайди.\nМасалан: 90 000", kb([btn("❌ Бекор қилиш", "prod", shop.id, p.id)]))
 
     @r.message(Cost.old, F.text)

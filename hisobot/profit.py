@@ -359,7 +359,7 @@ async def set_old_cost(s: AsyncSession, user: User, shop: Shop, pid: int, price:
     await lock_shop(s, shop.id)
     p = await product(s, shop.id, pid)
     await s.merge(OldStockCost(product_id=p.id, price=price))
-    audit(s, shop.id, user, f"{p.name}, эски қолдиқ таннархи: {fmt_som(price)}")
+    audit(s, shop.id, user, f"{p.name}, партиясиз сотилганининг олинган нархи: {fmt_som(price)}")
     await s.flush()
 
 

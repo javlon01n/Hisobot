@@ -46,6 +46,7 @@ class Draft(StatesGroup):
     amount = State()
     ret_find = State()
     ret_qty = State()
+    old_price = State()
 
 
 class Quick(StatesGroup):
@@ -163,7 +164,7 @@ def lot_label(b, x, opts) -> str:
     return f"{b.products[x.product_id].name} · {came(x)[:5] + came(x)[10:]}{age}"
 
 
-async def ask_lot(event, s, state: FSMContext, d: dict) -> bool:
+async def ask_lot(event, s, state: FSMContext, d: dict, m) -> bool:
     """Bir nechta ochiq partiya bo'lsa, sotilgan tovar qaysi biridan ekanini so'raydi. Bitta bo'lsa o'zi yoziladi."""
     if Kind(d["kind"]) != Kind.sale or all(i["lot"] for i in d["items"]):
         return False
@@ -173,9 +174,13 @@ async def ask_lot(event, s, state: FSMContext, d: dict) -> bool:
         if i["lot"] or len(opts) < (1 if force else 2):
             continue
         await state.set_state(Draft.edit)
+        price = ""
+        if Perm.reports in ROLE_PERMS[Role(m.role)]:  # kassir olingan narxni ko'rmaydi
+            old = b.old_cost.get(i["product_id"])
+            price = f", олинган нархи {fmt_money(old)}" if old else ", олинган нархини ёзаман"
         await show(event, f"🧺 <b>{esc(i['name'])}</b>, {fmt_qty(i['qty'], i['unit'])}\n\nҚайси партиядан сотилди?", kb(
             *[[btn(lot_label(b, x, opts), "dlot", arg=f"{n}-{x.doc_id}-{x.product_id}")] for x in opts],
-            [btn("🕰 Эски қолдиқдан, партиясиз", "dlot", arg=f"{n}-0-0")]))
+            [btn(f"💵 Партиясиз{price}", "dlot", arg=f"{n}-0-0")]))
         return True
     if force:
         await state.update_data(relot=False)
@@ -190,7 +195,7 @@ async def lot_lines(s, d: dict) -> tuple[str, bool]:
     out = []
     for i in d["items"]:
         if i["lot"] == "0-0":
-            out.append(f"🕰 {esc(i['name'])}: эски қолдиқдан")
+            out.append(f"💵 {esc(i['name'])}: партиясиз")
         for x in b.lots:
             if f"{x.doc_id}-{x.product_id}" == i["lot"]:
                 out.append(f"🧺 {esc(i['name'])}: {esc(lot_label(b, x, []))}")
@@ -198,11 +203,11 @@ async def lot_lines(s, d: dict) -> tuple[str, bool]:
 
 
 async def draft(event, s, user, state: FSMContext) -> None:
-    d, _, _, p = await load(s, user, state)
+    d, _, m, p = await load(s, user, state)
     if not d.get("doc") and Kind(d["kind"]) not in D.MONEY and not d["items"]:
         await pick(event, s, user, state)  # bo'sh ro'yxatda qoladigan joy yo'q: tovar so'raladi
         return
-    if await ask_lot(event, s, state, d):
+    if await ask_lot(event, s, state, d, m):
         return
     await state.set_state(Draft.note if Kind(d["kind"]) in D.FIXES and not d["note"] else Draft.edit)
     editing = d.get("doc")
@@ -795,7 +800,7 @@ def make() -> Router:
 
     @in_draft(StateFilter(Draft), Cb.filter((F.do == "dlot") & F.arg.regexp(r"^[0-9]{1,2}-[0-9]{1,12}-[0-9]{1,12}$")))
     async def choose_lot(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
-        d, shop, _, _ = await load(s, user, state)
+        d, shop, member, _ = await load(s, user, state)
         n, doc, pid = (int(x) for x in callback_data.arg.split("-"))
         items = d["items"]
         if n >= len(items) or items[n]["lot"]:
@@ -805,7 +810,24 @@ def make() -> Router:
             raise InputError("Бу партия топилмади, қайта танланг")
         items[n]["lot"] = f"{doc}-{pid}"
         await state.update_data(items=items)
+        x = items[n]
+        if not doc and x["product_id"] not in b.old_cost and {Perm.reports, Perm.catalog} <= ROLE_PERMS[Role(member.role)]:
+            await state.set_state(Draft.old_price)
+            await state.update_data(old_for=x["product_id"])
+            await show(c, f"💵 <b>{esc(x['name'])}</b>\n\nЎзингиз қанчага олгансиз? 1 {x['unit']} нархини ёзинг.\n"
+                          "Масалан: 90 000\n\nФойда шундан ҳисобланади, ҳамкор кўрмайди.",
+                       kb([btn("⏭ Билмайман", "dback")]))
+            return
         await draft(c, s, user, state)
+
+    @r.message(Draft.old_price, F.text)
+    async def old_price(m: Message, s, user, state: FSMContext):
+        d, shop, _, _ = await load(s, user, state)
+        await require_member(s, user, shop.id, Perm.reports)
+        await require_member(s, user, shop.id, Perm.catalog)
+        await P.set_old_cost(s, user, shop, d["old_for"], parse_money(m.text))
+        await s.commit()
+        await draft(m, s, user, state)
 
     @in_draft(StateFilter(Draft), Cb.filter(F.do == "dlots"))
     async def change_lots(c: CallbackQuery, s, user, state: FSMContext):
