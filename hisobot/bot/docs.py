@@ -24,6 +24,7 @@ from ..access import (
 from ..config import local, today
 from ..models import Document, Kind, Member, Role
 from ..money import InputError, fmt_money, fmt_qty, fmt_som, parse_discount, parse_money, parse_qty
+from ..paid import shares
 from ..parse import parse_amount_note, parse_line, qty_for, unit_for_new
 from ..shops import WALK_IN, registered, walk_in
 from . import cal
@@ -430,6 +431,11 @@ def home_btn(shop_id: int, side: str = ""):
             else btn("🏠 Бош саҳифа", "sh", shop_id))
 
 
+def owed(b: int) -> str:
+    """Tugmadagi qarz: 🟢 u qarzdor, 🔴 men qarzdorman."""
+    return f"{'🟢' if b > 0 else '🔴'} {fmt_money(abs(b))}"
+
+
 class Find(StatesGroup):
     text = State()
 
@@ -441,8 +447,10 @@ async def choose_partner(event, s, user, state: FSMContext, shop_id: int, what: 
     if what not in TITLES:
         raise Denied("Бундай ҳужжат йўқ")
     side = SECTION[what]
-    rows = [p for p, _ in sides.members(await ledger.shop_balances(s, shop.id), await sides.sides(s, shop.id), side)
-            if p.name != WALK_IN]
+    all_ = sides.members(await ledger.shop_balances(s, shop.id), await sides.sides(s, shop.id), side)
+    rows = [p for p, _ in all_ if p.name != WALK_IN]
+    money = {p.id: b for p, b in all_ if b} if what in ("pay", "spay") else {}
+    walk = "🛒 Оддий харидор" + next((f" · {owed(b)}" for p, b in all_ if p.name == WALK_IN and p.id in money), "")
     await state.set_state(Find.text)
     await state.update_data(shop=shop.id, what=what)
     if find:
@@ -458,10 +466,22 @@ async def choose_partner(event, s, user, state: FSMContext, shop_id: int, what: 
         who = "таъминотчи" if side == sides.SUPPLIER else "мижоз"
         hint = f"\n\nҲали {who} йўқ. " + ("Янгисини қўшинг." if can_add else "Админ қўшиши керак.")
     await show(event, f"<b>{TITLES[what]}</b>\n\n{WHOM[what]}{hint}", kb(
-        [btn("🛒 Оддий харидор", "dwalk", shop.id, arg=what)] if what in ("sale", "ret") else [],
-        *[[btn(p.name, "dnew", shop.id, p.id, what)] for p in rows[page * PAGE:(page + 1) * PAGE]], nav,
+        [btn(walk, "dwalk", shop.id, arg=what)] if what in ("sale", "ret", "pay") else [],
+        *[[btn(p.name + (f" · {owed(money[p.id])}" if p.id in money else ""), "dnew", shop.id, p.id, what)] for p in rows[page * PAGE:(page + 1) * PAGE]], nav,
         [btn(NEW[side], "pnew", shop.id, arg=what)] if can_add else [],
         [btn("⬅️ Орқага", "buy" if side == sides.SUPPLIER else "sh", shop.id)]))
+
+
+async def unpaid(s, shop, p):
+    """Oddiy xaridorlar bitta hisobda: kimniki ekani adashmasligi uchun qarzga ketgan savdolar alohida chiqadi."""
+    part = await shares(s, shop.id)
+    done = set(await s.scalars(select(Document.request_key).where(
+        Document.shop_id == shop.id, Document.request_key.like("pay-%"))))
+    docs = await s.scalars(select(Document).where(
+        Document.partner_id == p.id, Document.kind == Kind.sale, Document.cancelled_at.is_(None))
+        .order_by(Document.doc_date.desc(), Document.id.desc()))
+    left = [(d, part[d.id].total - part[d.id].got) for d in docs if f"pay-{d.id}" not in done]
+    return [[btn(f"{d.number} · {d.doc_date:%d.%m} · {fmt_money(v)}", "dpart", shop.id, d.id)] for d, v in left if v > 0][:10]
 
 
 async def begin(event, s, user, state: FSMContext, shop_id: int, partner_id: int, what: str) -> None:
@@ -482,7 +502,13 @@ async def begin(event, s, user, state: FSMContext, shop_id: int, partner_id: int
         if what[0] == "s":
             kinds = kinds[::-1]
         await state.clear()
-        await show(event, f"<b>{TITLES[what]}</b>\n👤 {esc(p.name)}", kb(
+        text, rows = f"<b>{TITLES[what]}</b>\n👤 {esc(p.name)}\n\n{money_line(ledger.balance_for_shop(await ledger.balance(s, p)))}", []
+        if p.name == WALK_IN:
+            rows = await unpaid(s, shop, p)
+            if rows:
+                text += "\n\nҚайси савдонинг пули? Босинг.\nЁки пастдан умумий тўловни танланг."
+        await show(event, text, kb(
+            *rows,
             *[[btn(D.SHOP_NAMES[k], "dnew", shop.id, p.id, k)] for k in kinds],
             [btn("⬅️ Орқага", "p", shop.id, p.id)]))
         return
@@ -624,7 +650,7 @@ def make() -> Router:
         shop, _ = await require_member(s, user, callback_data.shop, Perm.write)
         p = await walk_in(s, user, shop)
         await s.commit()
-        await begin(c, s, user, state, shop.id, p.id, "ret" if callback_data.arg == "ret" else "sale")
+        await begin(c, s, user, state, shop.id, p.id, callback_data.arg if callback_data.arg in ("ret", "pay") else "sale")
 
     # --- saqlangan sotuv yoki xaridning puli ---
     @r.callback_query(Cb.filter((F.do == "dpay") & F.arg.regexp(r"^[0-9]{1,16}$")))

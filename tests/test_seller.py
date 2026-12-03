@@ -308,3 +308,34 @@ async def test_purchase_list_has_only_whole_goods(t):
     assert "Лаҳм (кг)" in seen and "Ун (қоп)" in seen and "сигир (дона)" not in seen
     await t.press(MAIN, "buy", shop)
     assert not any("Товарлар" in x for x in buttons(t))
+
+
+async def test_walk_in_can_pay_debt(t):
+    """Qarzga olgan oddiy xaridor pul bo'limida ko'rinadi, to'lovi qarzini kamaytiradi."""
+    shop = await shop_of(t)
+    for x in ("Гўшт 2 кг 100000", "Гўшт 1 кг 100000"):
+        await t.press(MAIN, "dwalk", shop, arg="sale")
+        await t.say(MAIN, x)
+        await t.press(MAIN, "dsave")
+
+    def labels():
+        return [b.text for m in t.bot.session.sent for row in getattr(getattr(m, "reply_markup", None), "inline_keyboard", None) or []
+                for b in row]
+
+    t.bot.session.sent.clear()
+    await t.press(MAIN, "go", shop, arg="pay")
+    assert any("Оддий харидор · 🟢 300 000" in x for x in labels())
+    out = await t.press(MAIN, "dwalk", shop, arg="pay")
+    assert "Қайси савдонинг пули" in out and "300 000" in out
+    assert any(x.startswith("SOT-") and x.endswith("· 200 000") for x in labels())
+    doc = await t.scalar(select(Document.id).where(Document.kind == Kind.sale))
+    await t.press(MAIN, "dpart", shop, doc)
+    await t.say(MAIN, "200 000")
+    await t.press(MAIN, "dpay2", shop, doc, "20000000-0")
+    t.bot.session.sent.clear()
+    out = await t.press(MAIN, "dwalk", shop, arg="pay")
+    assert "100 000" in out and not any(x.endswith("· 200 000") for x in labels())
+    pid = await t.scalar(select(Partner.id))
+    await t.press(MAIN, "dnew", shop, pid, "pay_in")
+    await t.say(MAIN, "100 000")
+    assert "Ҳисоб тенг" in await t.press(MAIN, "dsave")
