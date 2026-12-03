@@ -1,6 +1,7 @@
 """Do'konchi ko'zi bilan: har bir yo'l boshidan oxirigacha."""
 from sqlalchemy import func, select
 
+from hisobot.config import today
 from hisobot.bot.phone import SKIP
 from hisobot.models import Document, Kind, Line, Partner, PartnerSide, Product
 from test_bot import CLIENT, HELPER, MAIN, PHONES, STRANGER, open_shop, t  # noqa: F401
@@ -65,7 +66,7 @@ async def test_name_and_price_in_one_message_then_paid(t):
     assert "У қарздор: 200 000 сўм" in await t.press(MAIN, "dpay2", shop, doc, "10000000-0")
     assert "аввал ёзилган" in await t.press(MAIN, "dpay2", shop, doc, "10000000-0")
     assert await t.scalar(select(func.count(Document.id))) == 2
-    assert await t.scalar(select(Document.note).where(Document.kind == Kind.pay_in)) == "Нақд, №1 учун"
+    assert await t.scalar(select(Document.note).where(Document.kind == Kind.pay_in)) == f"Нақд, SOT-{today().year}-000001 учун"
 
 
 async def test_many_lines_and_bad_line(t):

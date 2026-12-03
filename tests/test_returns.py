@@ -31,7 +31,7 @@ async def test_sale_return_uses_sale_price(t):
     ali, meat = await who(t, "Али"), await prod(t, "Сон гўшт")
     out = await t.press(MAIN, "dnew", shop, ali, "ret")
     assert "50 кг × 135 000" in out and "10 кг × 150 000" in out
-    assert any(x.startswith("№2 · Сон гўшт · 135 000") for x in buttons(t))
+    assert any(x.startswith("SOT-") and x.endswith("-000001 · Сон гўшт") for x in buttons(t))
     out = await t.press(MAIN, "dret", shop, first, str(meat))
     assert "Нархи: <b>135 000 сўм" in out and "нархи қанча" not in out
     assert "Кўпи билан 50 кг" in await t.say(MAIN, "51")

@@ -70,7 +70,7 @@ def items_text(items) -> str:
 def doc_text(doc, shop_name: str, for_partner: bool) -> str:
     names = D.PARTNER_NAMES if for_partner else D.SHOP_NAMES
     out = [f"🏪 {esc(shop_name)}"] if for_partner else [f"👤 {esc(doc.partner.name)}"]
-    out.append(f"🧾 <b>№{doc.seq}</b>, {D.stamp(doc)}\n<b>{names[Kind(doc.kind)]}</b>")
+    out.append(f"🧾 <b>{doc.number}</b>, {D.stamp(doc)}\n<b>{names[Kind(doc.kind)]}</b>")
     if doc.cancelled_at:
         out.append(f"❌ <b>БЕКОР ҚИЛИНГАН</b> ({local(doc.cancelled_at):%d.%m.%Y %H:%M})")
     if doc.edited_at:
@@ -227,7 +227,7 @@ async def pick_return(event, s, user, state: FSMContext, page: int = 0, find: st
     part = rows[page * LIST:(page + 1) * LIST]
     mine = Kind(d["kind"]) == Kind.return_in
     body = "\n\n".join(
-        f"▫️ <b>{esc(x.name)}</b>\n№{x.seq} · {x.day:%d.%m.%Y}\n{fmt_qty(x.qty, x.unit)} × "
+        f"▫️ <b>{esc(x.name)}</b>\n{x.number} · {x.day:%d.%m.%Y}\n{fmt_qty(x.qty, x.unit)} × "
         f"{fmt_money(D.price_from_total(x.total, x.qty))}" + (f"\nҚайтарса бўлади: {fmt_qty(x.left, x.unit)}" if x.left < x.qty else "")
         for x in part)
     if rows:
@@ -237,7 +237,7 @@ async def pick_return(event, s, user, state: FSMContext, page: int = 0, find: st
     else:
         head = "Бу ҳамкорга сотилган товар топилмади." if mine else "Бу ҳамкордан олинган товар топилмади."
     await show(event, f"<b>{D.SHOP_NAMES[Kind(d['kind'])]}</b>\n👤 {esc(partner.name)}\n\n{head}\n\n{body}".strip(), kb(
-        *[[btn(f"№{x.seq} · {x.name} · {fmt_money(D.price_from_total(x.total, x.qty))}", "dret", shop.id, x.doc_id,
+        *[[btn(f"{x.number} · {x.name}", "dret", shop.id, x.doc_id,
                str(x.product_id))] for x in part],
         page_row("dpick", 0, page, len(rows), LIST),
         [btn("📋 Ҳаммаси", "dpick")] if find else [],
@@ -340,15 +340,14 @@ async def view(event, s, user, shop_id: int, doc_id: int) -> None:
         [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
 
-def list_rows(docs, names, do: str, shop: int):
-    short = D.PARTNER_SHORT if names is D.PARTNER_NAMES else D.SHOP_SHORT
-    return [[btn(f"{'❌ ' if x.cancelled_at else ''}№{x.seq} · {short[Kind(x.kind)]} · {fmt_money(x.total)}", do, shop, x.id)]
+def list_rows(docs, do: str, shop: int):
+    return [[btn(f"{'❌ ' if x.cancelled_at else ''}{x.number} · {fmt_money(x.total)}", do, shop, x.id)]
             for x in docs]
 
 
 def entry(x, names, who: bool = False, limit: int = 4) -> str:
     """Ro'yxatdagi bitta yozuv: raqami, sanasi, turi, tovarlari va jami."""
-    out = [f"{'❌ ' if x.cancelled_at else ''}<b>№{x.seq}</b> · {D.stamp(x)}", names[Kind(x.kind)]]
+    out = [f"{'❌ ' if x.cancelled_at else ''}<b>{x.number}</b> · {D.stamp(x)}", names[Kind(x.kind)]]
     if who:
         out.append(f"👤 {esc(x.partner.name)}")
     # Bir bet 4096 belgidan oshmasligi uchun tovarlar va izoh qisqartiriladi.
@@ -515,7 +514,7 @@ async def ask_day(c: CallbackQuery, month: date) -> None:
 
 
 async def ask_method(event, shop, doc, value: int) -> None:
-    await show(event, f"💰 Тўлов, №{doc.seq}:\n<b>{fmt_som(value)}</b>\n\nПул қандай тўланди?", kb(
+    await show(event, f"💰 Тўлов, {doc.number}:\n<b>{fmt_som(value)}</b>\n\nПул қандай тўланди?", kb(
         *[[btn(x, "dpay2", shop.id, doc.id, f"{value}-{n}")] for n, x in enumerate(METHOD_LABELS)],
         [btn("⬅️ Орқага", "d", shop.id, doc.id)]))
 
@@ -603,7 +602,7 @@ def make() -> Router:
         kind = Kind.pay_in if Kind(doc.kind) == Kind.sale else Kind.pay_out
         # Bitta hujjatga bu yerdan bitta to'lov: tugma ikki marta bosilsa ham takror yozilmaydi.
         paid, created = await D.create(s, user, shop, doc.partner, kind, f"pay-{doc.id}", (), value, "",
-                                       f"{METHODS[n]}, №{doc.seq} учун")
+                                       f"{METHODS[n]}, {doc.number} учун")
         await s.commit()
         if not created:
             raise InputError("Бу ҳужжатнинг тўлови аввал ёзилган. Яна тўлов: «Пул олдим / бердим»")
@@ -669,7 +668,7 @@ def make() -> Router:
             raise InputError("Бу тугма эскирган")
         await state.set_state(Draft.ret_qty)
         await state.update_data(ret=[x.doc_id, x.product_id])
-        await show(c, f"↩️ <b>{esc(x.name)}</b>\n№{x.seq} · {x.day:%d.%m.%Y}\n"
+        await show(c, f"↩️ <b>{esc(x.name)}</b>\n{x.number} · {x.day:%d.%m.%Y}\n"
                       f"Нархи: <b>{fmt_som(D.price_from_total(x.total, x.qty))}</b>\n\n"
                       f"Қанча қайтди? ({x.unit})\nКўпи билан {fmt_qty(x.left, x.unit)}. Фақат сонни ёзинг.",
                    kb([btn(f"✅ Ҳаммаси: {fmt_qty(x.left, x.unit)}", "dretall", arg=str(x.left))],
@@ -906,7 +905,7 @@ def make() -> Router:
         rows, total_ = await D.recent(s, shop.id, callback_data.id, LIST, sides.KINDS.get(side, tuple(Kind)))
         title = {sides.CUSTOMER: "Сотув ёзувлари", sides.SUPPLIER: "Харид ёзувлари"}.get(side, "Ҳамма ёзувлар")
         await show(c, f"🧾 <b>{title}</b> ({total_})" + list_text(rows, D.SHOP_NAMES, True), kb(
-            *list_rows(rows, D.SHOP_NAMES, "d", shop.id), page_row("all", shop.id, callback_data.id, total_, LIST, side),
+            *list_rows(rows, "d", shop.id), page_row("all", shop.id, callback_data.id, total_, LIST, side),
             [btn("📋 Ҳаммаси: сотув ва харид", "all", shop.id)] if side else [], [home_btn(shop.id, side)]))
 
     # --- ko'rish va bekor qilish ---
@@ -918,7 +917,7 @@ def make() -> Router:
         page = page_of(callback_data)
         rows, total_ = await D.listing(s, p, page, LIST)
         await show(c, f"🧾 <b>{esc(p.name)}</b>: ёзувлар ({total_})" + list_text(rows, D.SHOP_NAMES), kb(
-            *list_rows(rows, D.SHOP_NAMES, "d", shop.id), page_buttons("dl", shop.id, p.id, page, total_),
+            *list_rows(rows, "d", shop.id), page_buttons("dl", shop.id, p.id, page, total_),
             [btn("⬅️ Орқага", "p", shop.id, p.id)]))
 
     @r.callback_query(Cb.filter(F.do == "d"))
@@ -946,7 +945,7 @@ def make() -> Router:
     async def confirm(c: CallbackQuery, callback_data: Cb, s, user):
         shop, _ = await require_member(s, user, callback_data.shop, Perm.write)
         doc = await shop_document(s, shop.id, callback_data.id)
-        await show(c, f"№{doc.seq} бекор қилинсинми?\n\n<b>{fmt_som(doc.total)}</b>\n\nҲужжат тарихда қолади.", kb(
+        await show(c, f"{doc.number} бекор қилинсинми?\n\n<b>{fmt_som(doc.total)}</b>\n\nҲужжат тарихда қолади.", kb(
             [btn("Ҳа, бекор қилинсин", "dcan2", shop.id, doc.id)], [btn("Йўқ", "d", shop.id, doc.id)]))
 
     @r.callback_query(Cb.filter(F.do == "dcan2"))
@@ -966,7 +965,7 @@ def make() -> Router:
         rows, total_ = await D.listing(s, p, page, LIST)
         # shop o'rnida hamkor id si: hujjat aynan shu hisobdan tekshiriladi.
         await show(c, f"🧾 <b>{esc(shop.name)}</b>: ёзувлар ({total_})" + list_text(rows, D.PARTNER_NAMES), kb(
-            *list_rows(rows, D.PARTNER_NAMES, "cd", p.id), page_buttons("cdl", 0, p.id, page, total_),
+            *list_rows(rows, "cd", p.id), page_buttons("cdl", 0, p.id, page, total_),
             [btn("⬅️ Орқага", "cl", id=p.id)]))
 
     @r.callback_query(Cb.filter(F.do == "cd"))

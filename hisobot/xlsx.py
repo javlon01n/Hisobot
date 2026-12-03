@@ -78,25 +78,25 @@ def _som(tiyin: int) -> Decimal:
 
 def _deal(d: Document, names) -> list[list]:
     """Bitta hujjat: har tovar alohida qatorda, hujjat jami faqat birinchi qatorda."""
-    head = [stamp(d), d.seq, names[Kind(d.kind)]]
+    head = [stamp(d), d.number, names[Kind(d.kind)]]
     lines = [[x.name, Decimal(x.qty) / 1000, x.unit, _som(x.price), _som(x.total)] for x in d.lines] or [[None] * 5]
     note = "; ".join(x for x in (f"Чегирма {_som(d.discount):f} сўм" if d.discount else "", d.note or "") if x)
     return [(head if n == 0 else [None] * 3) + line + ([_som(d.total), note] if n == 0 else [None, None])
             for n, line in enumerate(lines)]
 
 
-DEAL = ["Сана", "№", "Тури", "Товар", "Миқдор", "Бирлик", "Нарх", "Сумма", "Ҳужжат жами", "Изоҳ"]
-WIDTHS = [38, 8, 24, 26, 10, 9, 14, 16, 16, 28]
+DEAL = ["Сана", "Рақами", "Тури", "Товар", "Миқдор", "Бирлик", "Нарх", "Сумма", "Ҳужжат жами", "Изоҳ"]
+WIDTHS = [38, 18, 24, 26, 10, 9, 14, 16, 16, 28]
 
 
-def statement(shop: Shop, partner: Partner, st: Statement, for_partner: bool) -> bytes:
+def statement(shop: Shop, partner: Partner, st: Statement, for_partner: bool, number: str = "") -> bytes:
     names = PARTNER_NAMES if for_partner else SHOP_NAMES
     owed, owe = ("Сиз қарздорсиз", "Сизга қарзмиз") if for_partner else ("У қарздор", "Мен қарздорман")
 
     def side(b: int) -> list:
         return ["Ҳисоб тенг", 0] if not b else [owed if b > 0 else owe, _som(abs(b))]
 
-    rows = [["Солиштирма далолатнома"], ["Дўкон", shop.name], ["Ҳамкор", partner.name],
+    rows = [["Солиштирма далолатнома", number], ["Дўкон", shop.name], ["Ҳамкор", partner.name],
             ["Давр", f"{st.start:%d.%m.%Y} – {st.end:%d.%m.%Y}"], ["Бошида", *side(st.opening)], [],
             DEAL + ["Қолдиқ", ""]]
     bold, b = {0, 4, 6}, st.opening

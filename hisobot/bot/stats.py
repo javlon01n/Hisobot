@@ -7,7 +7,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from .. import documents as D
-from .. import ledger, pdf, sides, xlsx
+from .. import ledger, numbers, pdf, sides, xlsx
 from .. import reports as R
 from ..access import (
     Perm, partner_document, require_member, require_partner, shop_document, shop_partner,
@@ -15,6 +15,7 @@ from ..access import (
 from ..config import local, now, today
 from ..models import Kind
 from ..money import fmt_money, fmt_qty, fmt_som
+from ..shops import lock_shop
 from . import cal
 from .docs import home_btn
 from .ui import amount, Cb, btn, esc, kb, show
@@ -181,11 +182,14 @@ def make() -> Router:
         a = callback_data.arg
         start, end = R.period(a[1:])
         st = await R.statement(s, p, start, end)
-        name = f"dalolatnoma-{start:%Y%m%d}-{end:%Y%m%d}"
+        await lock_shop(s, shop.id)
+        number = await numbers.act(s, p, start, end)
+        await s.commit()
+        name = f"{number}-{start:%Y%m%d}-{end:%Y%m%d}"
         if a[0] == "p":
-            await send_pdf(c, await asyncio.to_thread(pdf.akt, shop, p, st), f"{name}.pdf")
+            await send_pdf(c, await asyncio.to_thread(pdf.akt, shop, p, st, number), f"{name}.pdf")
         else:
-            await send_pdf(c, await asyncio.to_thread(xlsx.statement, shop, p, st, client), f"{name}.xlsx")
+            await send_pdf(c, await asyncio.to_thread(xlsx.statement, shop, p, st, client, number), f"{name}.xlsx")
 
     @r.callback_query(Cb.filter(F.do.in_({"repp", "repx"})))
     async def report_file(c: CallbackQuery, callback_data: Cb, s, user):
@@ -208,7 +212,7 @@ def make() -> Router:
             doc = await shop_document(s, shop.id, callback_data.id)
         around = (None, None) if doc.cancelled_at else await ledger.around(s, doc)
         data = await asyncio.to_thread(pdf.invoice, shop, doc, *around, client)
-        await send_pdf(c, data, f"hujjat-{doc.id}.pdf")
+        await send_pdf(c, data, f"{doc.number}.pdf")
 
     return r
 

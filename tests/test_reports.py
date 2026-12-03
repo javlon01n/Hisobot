@@ -53,11 +53,15 @@ async def test_akt(t):
     assert "Охирида: Мен қарздорман: 6 067 800 сўм" in out
     await t.press(MAIN, "akf", shop, pid, span("p"))
     text = pdf_text(t)
-    assert "Солиштирма далолатнома" in text
+    act = f"AKT-{today().year}-000001"
+    assert f"Солиштирма далолатнома {act}" in text
     assert "5 067 200" in text and "6 067 800" in text and "Мол ёғи" in text
     assert "Сизга қарзмиз: 6 067 800 сўм" in await t.press(CLIENT, "cak", id=pid, arg="month")
     await t.press(CLIENT, "cakf", id=pid, arg=span("p"))
     assert "Охирги ҳисоб" in pdf_text(t)
+    assert act in pdf_text(t)  # bir davr, bir raqam
+    await t.press(MAIN, "akf", shop, pid, "p2026010120260102")
+    assert f"AKT-{today().year}-000002" in pdf_text(t)
 
 
 async def test_akt_own_dates_and_cancelled(t):
@@ -87,7 +91,7 @@ async def test_invoice_pdf(t):
     text = pdf_text(t)
     assert "Олдинги ҳисоб: Қассоб <Сардор>га дўкон қарздор: 2 000 600" in text
     assert "Янги ҳисоб: Қассоб <Сардор>га дўкон қарздор: 7 067 800" in text
-    assert "Ҳисоб-фактура №1" in text and "25,15 кг" in text and "5 067 200" in text
+    assert f"Ҳисоб-фактура KIR-{today().year}-000001" in text and "25,15 кг" in text and "5 067 200" in text
     await t.press(CLIENT, "cdpdf", pid, doc)
     assert "Сиздан олинди" in pdf_text(t)
 
@@ -157,6 +161,7 @@ async def test_excel_for_both_sides(t):
     assert "Сизга қарзмиз" in out and "Мен қарздорман" not in out
     await t.press(MAIN, "repx", shop, arg="month")
     assert "Савдо ҳисоботи" in excel(t)
+    assert f"KIR-{today().year}-000001" in excel(t)
     await t.press(MAIN, "repp", shop, arg="month")
     assert "Савдо ҳисоботи" in pdf_text(t)
 
@@ -186,7 +191,7 @@ async def test_pdf_opens_plainly(t):
     await t.press(MAIN, "dpdf", shop, await t.scalar(select(Document.id)))
     f = next(m for m in t.bot.session.sent if isinstance(m, SendDocument)).document
     assert f.data.startswith(b"%PDF-") and f.data.rstrip().endswith(b"%%EOF")
-    assert f.filename.startswith("hujjat-") and f.filename.endswith(".pdf")
+    assert f.filename.startswith("KIR-") and f.filename.endswith(".pdf")
     root = PdfReader(BytesIO(f.data), strict=True).trailer["/Root"]
     assert "/OpenAction" not in root and "/PageLayout" not in root
     assert b"/FontFile2" in f.data

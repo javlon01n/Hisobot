@@ -91,7 +91,7 @@ def invoice(shop: Shop, doc: Document, before: int | None = None, after: int | N
             for_partner: bool = False) -> bytes:
     p = Page(shop)
     names = PARTNER_NAMES if for_partner else SHOP_NAMES
-    p.text("B", 15, f"Ҳисоб-фактура №{doc.seq}", "C")
+    p.text("B", 15, f"Ҳисоб-фактура {doc.number}", "C")
     p.text("", 10, stamp(doc), "C")
     if doc.edited_at:
         p.text("", 9, f"Таҳрирланган: {local(doc.edited_at):%d.%m.%Y %H:%M}", "C")
@@ -134,9 +134,9 @@ def _side(b: int, partner: Partner) -> str:
             else f"{partner.name}га дўкон қарздор: {fmt_som(-b)}")
 
 
-def akt(shop: Shop, partner: Partner, st: Statement) -> bytes:
+def akt(shop: Shop, partner: Partner, st: Statement, number: str = "") -> bytes:
     p = Page(shop)
-    p.text("B", 15, "Солиштирма далолатнома", "C")
+    p.text("B", 15, f"Солиштирма далолатнома {number}".strip(), "C")
     p.text("", 10, f"{st.start:%d.%m.%Y} – {st.end:%d.%m.%Y}", "C")
     p.ln(2)
     p.text("", 10, f"Дўкон: {shop.name}\nҲамкор: {partner.name}")
@@ -144,7 +144,7 @@ def akt(shop: Shop, partner: Partner, st: Statement) -> bytes:
     rows = [(["Сана", "Ҳужжат", "Дўкон берди", "Дўкон олди"], None),
             ([("Бошланғич ҳисоб", 2), *_cols(st.opening)], BOLD)]
     for d in st.docs:
-        text = f"№{d.seq}, {SHOP_NAMES[Kind(d.kind)]}"
+        text = f"{d.number}, {SHOP_NAMES[Kind(d.kind)]}"
         for x in d.lines:
             text += f"\n{x.name}: {fmt_qty(x.qty, x.unit)} × {fmt_money(x.price)} = {fmt_money(x.total)}"
         if d.discount:
@@ -169,7 +169,7 @@ def deals(shop: Shop, start, end, docs: list[Document], kinds=tuple(Kind)) -> by
     p.ln(2)
     rows = [(["Сана", "Ҳужжат", "Ҳамкор", "Сумма"], None)]
     for d in docs:
-        text = f"№{d.seq}, {SHOP_NAMES[Kind(d.kind)]}"
+        text = f"{d.number}, {SHOP_NAMES[Kind(d.kind)]}"
         for x in d.lines:
             text += f"\n{x.name}: {fmt_qty(x.qty, x.unit)} × {fmt_money(x.price)} = {fmt_money(x.total)}"
         if d.note:

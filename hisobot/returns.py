@@ -18,7 +18,7 @@ ORIGIN = {Kind.return_in: Kind.sale, Kind.return_out: Kind.purchase}
 class Source:
     """Bitta savdodagi bitta tovar va undan hali qaytarsa bo'ladigan miqdor."""
     doc_id: int
-    seq: int
+    number: str
     day: date
     product_id: int
     name: str
@@ -38,7 +38,7 @@ def of_document(doc: Document) -> dict[int, Source]:
     for x in doc.lines:
         net = (run + x.total) * doc.total // sub - run * doc.total // sub
         run += x.total
-        src = out.setdefault(x.product_id, Source(doc.id, doc.seq, doc.doc_date, x.product_id, x.name, x.unit, 0, 0, 0))
+        src = out.setdefault(x.product_id, Source(doc.id, doc.number, doc.doc_date, x.product_id, x.name, x.unit, 0, 0, 0))
         src.qty, src.total, src.left = src.qty + x.qty, src.total + net, src.left + x.qty
     return out
 
@@ -116,4 +116,4 @@ async def guard(s: AsyncSession, doc: Document, items=()) -> None:
             if links.get((d.id, n)) == doc.id:
                 have[x.product_id] = have.get(x.product_id, 0) - x.qty
                 if have[x.product_id] < 0:
-                    raise InputError(f"Бу савдодан {x.name} қайтарилган: №{d.seq}. Аввал ўша қайтаришни бекор қилинг.")
+                    raise InputError(f"Бу савдодан {x.name} қайтарилган: {d.number}. Аввал ўша қайтаришни бекор қилинг.")

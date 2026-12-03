@@ -6,7 +6,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import returns
+from . import numbers, returns
 from .access import Denied, can_cancel
 from .config import local, now, today
 from .models import Document, DocumentEdit, Kind, Line, Member, Partner, Product, ProductCost, Shop, User
@@ -14,8 +14,6 @@ from .money import MAX_MONEY, InputError, fmt_money, fmt_qty, fmt_som, line_tota
 from .shops import audit, clean_name, lock_shop
 
 UNITS = ("кг", "дона", "литр", "қоп")
-PREFIX = {Kind.purchase: "К", Kind.sale: "Ч", Kind.pay_in: "Т", Kind.pay_out: "Т",
-          Kind.return_in: "Қ", Kind.return_out: "Қ"}
 SHOP_NAMES = {
     Kind.purchase: "Харид (кирим)", Kind.sale: "Сотув (чиқим)",
     Kind.pay_out: "Тўлов: пул бердим", Kind.pay_in: "Тўлов: пул олдим",
@@ -25,15 +23,6 @@ PARTNER_NAMES = {
     Kind.purchase: "Сиздан олинди", Kind.sale: "Сизга сотилди",
     Kind.pay_out: "Сизга пул тўланди", Kind.pay_in: "Сиз пул тўладингиз",
     Kind.return_out: "Сизга қайтарилди", Kind.return_in: "Сиз қайтардингиз",
-}
-# Tugmaga sig'adigan qisqa nomlar.
-SHOP_SHORT = {
-    Kind.purchase: "Харид", Kind.sale: "Сотув", Kind.pay_out: "Пул бердим", Kind.pay_in: "Пул олдим",
-    Kind.return_out: "Қайтардим", Kind.return_in: "Қайтарди",
-}
-PARTNER_SHORT = {
-    Kind.purchase: "Сотдим", Kind.sale: "Сотиб олдим", Kind.pay_out: "Пул олдим", Kind.pay_in: "Пул бердим",
-    Kind.return_out: "Менга қайтди", Kind.return_in: "Қайтардим",
 }
 PAYMENTS = (Kind.pay_in, Kind.pay_out)
 MAX_LINES = 50
@@ -123,12 +112,10 @@ async def create(
         return old, False
     off, total = await _check(s, shop.id, kind, items, amount, discount)
     await returns.check(s, partner, kind, items)
-    prefix = PREFIX[kind]
-    n = await s.scalar(select(func.count()).where(
-        Document.shop_id == shop.id, Document.number.like(f"{prefix}-%")))
+    day = day or today()
     doc = Document(
-        shop_id=shop.id, partner_id=partner.id, number=f"{prefix}-{n + 1:06d}", kind=kind,
-        doc_date=day or today(), discount=off, total=total, note=note,
+        shop_id=shop.id, partner_id=partner.id, number=await numbers.document(s, shop.id, kind, day.year), kind=kind,
+        doc_date=day, discount=off, total=total, note=note,
         author_id=user.id, request_key=key,
         lines=_lines(items),
     )
@@ -136,8 +123,8 @@ async def create(
     s.add(doc)
     await s.flush()
     await returns.save(s, doc, items)
-    await s.refresh(doc, ["seq", "edited_at"])
-    audit(s, shop.id, user, f"№{doc.seq} {SHOP_NAMES[kind]}: {partner.name}, {fmt_som(total)}")
+    await s.refresh(doc, ["edited_at"])
+    audit(s, shop.id, user, f"{doc.number} {SHOP_NAMES[kind]}: {partner.name}, {fmt_som(total)}")
     return doc, True
 
 
@@ -172,12 +159,12 @@ async def update(
     await returns.check(s, doc.partner, Kind(doc.kind), items, doc.id)
     await returns.guard(s, doc, items)
     old_total = doc.total
-    audit(s, shop.id, user, f"№{doc.seq} таҳрирланди: {fmt_som(old_total)} ўрнига {fmt_som(total)}. "
+    audit(s, shop.id, user, f"{doc.number} таҳрирланди: {fmt_som(old_total)} ўрнига {fmt_som(total)}. "
           f"Эски сана {doc.doc_date:%d.%m.%Y}, чегирма {fmt_som(doc.discount)}")
     if doc.note:
-        audit(s, shop.id, user, f"№{doc.seq} эски изоҳ: {doc.note}")
+        audit(s, shop.id, user, f"{doc.number} эски изоҳ: {doc.note}")
     for x in doc.lines:
-        audit(s, shop.id, user, f"№{doc.seq} эски қатор: {x.name}, {fmt_qty(x.qty, x.unit)} × "
+        audit(s, shop.id, user, f"{doc.number} эски қатор: {x.name}, {fmt_qty(x.qty, x.unit)} × "
               f"{fmt_money(x.price)} = {fmt_money(x.total)}")
     for x in list(doc.lines):
         await s.delete(x)
@@ -200,7 +187,7 @@ async def cancel(s: AsyncSession, user: User, member: Member, doc: Document) -> 
         raise Denied("Бу ҳужжатни бекор қила олмайсиз")
     await returns.guard(s, doc)
     doc.cancelled_at, doc.cancelled_by = now(), user.id
-    audit(s, doc.shop_id, user, f"№{doc.seq} бекор қилинди, {fmt_som(doc.total)}")
+    audit(s, doc.shop_id, user, f"{doc.number} бекор қилинди, {fmt_som(doc.total)}")
 
 
 async def listing(s: AsyncSession, partner: Partner, page: int, size: int):

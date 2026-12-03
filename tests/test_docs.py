@@ -1,6 +1,7 @@
 from aiogram.methods import SendMessage
 from sqlalchemy import func, select
 
+from hisobot.config import today
 from hisobot.models import Document, Line, Partner, Product, Shop
 from test_bot import (
     CLIENT, HELPER, MAIN, OWNER, PHONES, STRANGER, add_partner, flat, open_shop, t,  # noqa: F401
@@ -263,23 +264,23 @@ async def test_lists_show_full_text(t):
                                  (MAIN, "all", shop, 0, "Қассоб"), (CLIENT, "cdl", 0, pid, "Сизга пул тўланди"),
                                  (CLIENT, "cl", 0, pid, "Сиздан олинди")):
         out = await t.press(who, do, sh, i)
-        assert line in out and kind in out and "№1" in out and "№2" in out and "Жами: 5 067 200 сўм" in out
+        assert line in out and kind in out and f"TOL-{today().year}-000001" in out and f"KIR-{today().year}-000001" in out and "Жами: 5 067 200 сўм" in out
         if do in ("dl", "all", "cdl"):
             rows = t.bot.session.sent
             labels = [b.text for m in rows for r in getattr(getattr(m, "reply_markup", None), "inline_keyboard", None) or [] for b in r]
-            assert any(x.startswith("№2 · ") and x.endswith(" · 5 067 200") for x in labels)
+            assert any(x.startswith(f"KIR-{today().year}-000001 · ") and x.endswith(" · 5 067 200") for x in labels)
     assert "7 067 300 сўм" in await t.press(MAIN, "pl", shop)
 
 
 async def test_numbers_go_in_order(t):
-    """Tartib raqami do'kon bo'yicha ketma-ket, turi va bekor qilinganiga qaramay o'zgarmaydi."""
+    """Har tur o'zicha sanaladi, bekor qilinganda raqam o'zgarmaydi."""
     shop, pid = await ready(t)
     await pay(t, shop, pid, "pay_out", "500")
     await reference(t, shop, pid)
-    assert "№2" in await t.press(MAIN, "dsave")
+    assert f"KIR-{today().year}-000001" in await t.press(MAIN, "dsave")
     await pay(t, shop, pid, "pay_out", "700")
     ids = [await t.scalar(select(Document.id).order_by(Document.id).offset(n)) for n in range(3)]
     await t.press(MAIN, "dcan2", shop, ids[0])
-    for n, i in enumerate(ids, 1):
-        assert f"№{n}" in await t.press(MAIN, "d", shop, i)
-        assert f"№{n}" in await t.press(CLIENT, "cd", pid, i)
+    for n, i in zip(("TOL-{}-000001", "KIR-{}-000001", "TOL-{}-000002"), ids):
+        assert n.format(today().year) in await t.press(MAIN, "d", shop, i)
+        assert n.format(today().year) in await t.press(CLIENT, "cd", pid, i)

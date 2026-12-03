@@ -146,6 +146,7 @@ class Document(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), index=True)
     partner_id: Mapped[int] = mapped_column(ForeignKey("partners.id"), index=True)
+    # SOT-2026-000125: turi, yili, tartib raqami. Yozilgach o'zgarmaydi.
     number: Mapped[str] = mapped_column(String(20))
     kind: Mapped[Kind] = mapped_column(String(12))
     doc_date: Mapped[date] = mapped_column(index=True)
@@ -164,13 +165,16 @@ class Document(Base):
     author: Mapped[User] = relationship(lazy="selectin", foreign_keys=[author_id])
 
 
-# Do'kondagi tartib raqami: №1, №2, ... Hujjat o'chirilmaydi, shuning uchun raqam hech qachon o'zgarmaydi.
-_earlier = Document.__table__.alias()
-Document.seq = column_property(
-    select(func.count()).select_from(_earlier)
-    .where(_earlier.c.shop_id == Document.shop_id, _earlier.c.id <= Document.id)
-    .correlate_except(_earlier).scalar_subquery(),
-    expire_on_flush=False)
+class Act(Base):
+    """Solishtirma dalolatnoma raqami. Bir hamkor va bir davr uchun raqam bitta."""
+    __tablename__ = "acts"
+    __table_args__ = (UniqueConstraint("shop_id", "number"), UniqueConstraint("partner_id", "start", "end"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id"), index=True)
+    partner_id: Mapped[int] = mapped_column(ForeignKey("partners.id"), index=True)
+    number: Mapped[str] = mapped_column(String(20))
+    start: Mapped[date]
+    end: Mapped[date]
 
 
 class ReturnSource(Base):

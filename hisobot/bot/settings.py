@@ -140,7 +140,7 @@ def make() -> Router:
         doc = await partner_document(s, p, callback_data.id)
         await state.set_state(Edit.question)
         await state.set_data({"partner": p.id, "doc": doc.id})
-        await show(c, f"№{doc.seq} бўйича саволингизни ёзинг:", kb([btn("Бекор қилиш", "cd", p.id, doc.id)]))
+        await show(c, f"{doc.number} бўйича саволингизни ёзинг:", kb([btn("Бекор қилиш", "cd", p.id, doc.id)]))
 
     @r.message(Edit.question, F.text)
     async def question(m: Message, s, user, state: FSMContext):
@@ -157,7 +157,7 @@ def make() -> Router:
             if not boss:
                 raise InputError("Админ ҳали ботга кирмаган. Унга қўнғироқ қилинг.")
             await m.bot.send_message(
-                boss.telegram_id, f"❓ <b>{esc(p.name)}</b> ({p.phone}), №{doc.seq} бўйича савол:\n\n{esc(m.text)}",
+                boss.telegram_id, f"❓ <b>{esc(p.name)}</b> ({p.phone}), {doc.number} бўйича савол:\n\n{esc(m.text)}",
                 reply_markup=kb([btn("Ҳужжатни очиш", "d", shop.id, doc.id)]))
         except TelegramAPIError:
             raise InputError("Савол юборилмади. Админга қўнғироқ қилинг.") from None
