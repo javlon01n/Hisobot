@@ -1,16 +1,17 @@
 """Hujjat yozish, ko'rish va bekor qilish qoidalari."""
 import hashlib
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy import update as update_rows
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import numbers, returns
 from .access import Denied, can_cancel
 from .config import local, now, today
-from .models import Document, DocumentEdit, Kind, Line, Member, Partner, Product, ProductCost, ProductSource, Shop, User
+from .models import Document, DocumentEdit, Kind, Line, LineLot, Member, Partner, Product, ProductCost, ProductSource, Shop, User
 from .money import MAX_MONEY, InputError, fmt_money, fmt_qty, fmt_som, line_total, parse_discount, price_from_total
 from .shops import audit, clean_name, lock_shop
 
@@ -46,6 +47,7 @@ class Item:
     price: int
     total: int
     src: int = 0  # qaytarishda: qaysi savdodan
+    lot: str = ""  # sotuvda partiya: "" hali tanlanmagan, "auto", "hujjat-tovar" yoki "0-0" (eski qoldiq)
 
     @classmethod
     def by_price(cls, p: Product, qty: int, price: int) -> "Item":
@@ -105,6 +107,20 @@ async def _check(s: AsyncSession, shop_id: int, kind: Kind, items, amount: int, 
     return off, total
 
 
+async def save_lots(s: AsyncSession, doc: Document, items) -> None:
+    await s.execute(delete(LineLot).where(LineLot.document_id == doc.id))
+    if Kind(doc.kind) == Kind.sale:
+        for n, i in enumerate(items):
+            if re.fullmatch(r"[0-9]{1,12}-[0-9]{1,12}", i.lot):
+                lot, pid = i.lot.split("-")
+                s.add(LineLot(document_id=doc.id, n=n, lot_doc=int(lot), lot_product=int(pid)))
+
+
+async def lots_of(s: AsyncSession, doc: Document) -> dict[int, str]:
+    rows = await s.scalars(select(LineLot).where(LineLot.document_id == doc.id))
+    return {r.n: f"{r.lot_doc}-{r.lot_product}" for r in rows}
+
+
 def need_reason(kind: Kind, note: str | None) -> None:
     if kind in FIXES and not (note or "").strip():
         raise InputError("Тузатиш сабабини ёзинг")
@@ -138,6 +154,7 @@ async def create(
     s.add(doc)
     await s.flush()
     await returns.save(s, doc, items)
+    await save_lots(s, doc, items)
     await s.refresh(doc, ["edited_at"])
     audit(s, shop.id, user, f"{doc.number} {SHOP_NAMES[kind]}: {partner.name}, {fmt_som(total)}")
     return doc, True
@@ -190,6 +207,7 @@ async def update(
     doc.lines.extend(_lines(items))
     doc.discount, doc.total, doc.note, doc.doc_date = off, total, note, day
     await returns.save(s, doc, items)
+    await save_lots(s, doc, items)
     await s.merge(DocumentEdit(document_id=doc.id, at=now()))
     await s.flush()
     await s.refresh(doc, ["edited_at"])

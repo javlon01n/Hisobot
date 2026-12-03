@@ -17,7 +17,7 @@ from .access import Denied
 from .config import local, start_of
 from .documents import product
 from .models import (
-    Document, Kind, Line, LotClose, LotEarly, OldStockCost, Product, ProductCost, ProductSource, ReturnSource, Shop, User,
+    Document, Kind, Line, LineLot, LotClose, LotEarly, OldStockCost, Product, ProductCost, ProductSource, ReturnSource, Shop, User,
 )
 from .money import fmt_som
 from .shops import audit, lock_shop
@@ -70,6 +70,7 @@ class Sold:
     revenue: int
     cost: int | None
     src: int = 0  # puli qaysi savdoniki (0 - botdan tashqari)
+    lot: tuple[int, int] | None = None  # tanlangan partiya, (0, 0) - eski qoldiq
 
 
 @dataclass
@@ -121,15 +122,12 @@ class Book:
         kin = {r for pid in self.products for r in self.roots(pid) if lot.product_id in self.roots(pid)}
         return [x for x in self.lots if x is not lot and x.open and x.product_id in kin | {lot.product_id}]
 
-    def older(self, lot: Lot) -> list[Lot]:
-        return [x for x in self.rivals(lot) if self.lots.index(x) < self.lots.index(lot)]
-
-    def before(self, lot: Lot) -> list[Sold]:
-        """Shu kuni partiyadan oldin yozilgan, partiyasiz qolgan sotuvlar."""
-        return [x for x in self.waiting if x.day == lot.day and lot.product_id in self.roots(x.product_id)]
-
     def lots_of(self, pid: int, only_open: bool = True) -> list[Lot]:
         return [x for x in self.lots if x.product_id in self.roots(pid) and (x.open or not only_open)]
+
+    def options(self, pid: int, done: bool = False) -> list[Lot]:
+        """Sotuvda tanlasa bo'ladigan partiyalar, eskisidan. `done`: tugaganlari ham."""
+        return [] if pid in self.manual else self.lots_of(pid, not done)
 
     def unit_cost(self, pid: int) -> int | None:
         """Keyingi sotiladigan 1 birlik tannarxi. O'lchovi har xil partiyada birlik narxi bo'lmaydi."""
@@ -161,7 +159,9 @@ class Book:
             x.cost = (self.manual[x.product_id] * x.qty * 2 + 1000) // 2000
             self.sold.append(x)
             return
-        lots = self.lots_of(x.product_id)
+        lots = [] if x.lot == (0, 0) else self.lots_of(x.product_id)
+        chosen = [y for y in self.lots if (y.doc_id, y.product_id) == x.lot and y.product_id in self.roots(x.product_id)]
+        lots = chosen or lots
         if not lots:
             self.waiting.append(x)
             return
@@ -272,7 +272,9 @@ async def book(s: AsyncSession, shop_id: int) -> Book:
         subs[doc] = subs.get(doc, 0) + total
     links = {(r.document_id, r.n): r.source_id for r in await s.scalars(
         select(ReturnSource).join(Document, Document.id == ReturnSource.document_id).where(Document.shop_id == shop_id))}
-    events, run, lots, index = [], {}, {}, {}
+    picked = {(r.document_id, r.n): (r.lot_doc, r.lot_product) for r in await s.scalars(
+        select(LineLot).join(Document, Document.id == LineLot.document_id).where(Document.shop_id == shop_id))}
+    events, run, lots, index, chosen = [], {}, {}, {}, []
     for doc, kind, day, at, doc_total, pid, qty, total in rows:
         # Chegirma qatorlarga bo'linadi, tiyinigacha yo'qolmaydi.
         before, n = run.get(doc, 0), index.get(doc, 0)
@@ -288,11 +290,16 @@ async def book(s: AsyncSession, shop_id: int) -> Book:
             lots[doc, pid] = lot = Lot(doc, pid, goods[pid].unit, day, qty, net, qty, net, at=at)
             events.append((day, datetime.min if (doc, pid) in b.early else at, b.buy, (lot,)))
         elif Kind(kind) == Kind.sale:
-            events.append((day, at, b.sale, (Sold(doc, day, pid, qty, net, None, doc),)))
+            lot = picked.get((doc, n))
+            sale = (day, at, b.sale, (Sold(doc, day, pid, qty, net, None, doc, lot),))
+            (chosen if lot and lot != (0, 0) else events).append(sale)
         elif Kind(kind) == Kind.return_in:
             events.append((day, at, b.customer_return, (Sold(doc, day, pid, qty, net, None), src)))
         else:
             events.append((day, at, b.supplier_return, (pid, qty, net, src)))
+    came = {a[0].doc_id: (d, t) for d, t, act, a in events if act == b.buy}
+    for day, at, act, args in chosen:  # tanlangan partiya keyinroq yozilgan bo'lsa ham sotuv o'shaniki
+        events.append((*max((day, at), came.get(args[0].lot[0], (day, at))), act, args))
     for c in closes:
         day = local(c.at).date()
         events.append((day, c.at, b.close, (c.document_id, c.product_id, day)))
@@ -337,17 +344,14 @@ async def set_closed(s: AsyncSession, user: User, shop: Shop, doc_id: int, pid: 
     await s.flush()
 
 
-async def set_early(s: AsyncSession, user: User, shop: Shop, doc_id: int, pid: int) -> None:
-    """Shu kungi oldingi sotuvlarni qo'shish yoki qaytarib olish."""
+async def drop_early(s: AsyncSession, user: User, shop: Shop, doc_id: int, pid: int) -> None:
+    """Eski usulda qo'shilgan shu kungi oldingi sotuvlarni chiqarib tashlash."""
     await lock_shop(s, shop.id)
     b, _ = await find_lot(s, shop.id, doc_id, pid)
     old = await s.get(LotEarly, (doc_id, pid))
     if old:
         await s.delete(old)
-    else:
-        s.add(LotEarly(document_id=doc_id, product_id=pid))
-    audit(s, shop.id, user, f"{b.products[pid].name} партияси: ўша кунги олдинги сотувлар "
-          f"{'олиб ташланди' if old else 'қўшилди'}")
+        audit(s, shop.id, user, f"{b.products[pid].name} партияси: ўша кунги олдинги сотувлар олиб ташланди")
     await s.flush()
 
 

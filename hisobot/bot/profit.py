@@ -168,21 +168,15 @@ async def lot_card(event, s, user, shop_id: int, doc_id: int, pid: int) -> None:
     b, x = await P.find_lot(s, shop.id, doc_id, pid)
     parts = "\n".join(f"▫️ {esc(b.products[k].name)}: {fmt_qty(max(q, 0), b.products[k].unit)} = {fmt_som(max(v, 0))}"
                       for k, (q, v) in sorted(x.parts.items(), key=lambda i: -i[1][1])[:20])
-    older = b.older(x) if x.open else []
-    hint = ("\n\n⚠️ Бу товарнинг эскироқ партияси ҳали очиқ. Сотувлар аввал ўшанга ёзилади. У тугаган бўлса, ёпинг."
-            if older else "")
-    early, before = (doc_id, pid) in b.early, b.before(x)
-    hint += (f"\n\n🕐 {x.day:%d.%m.%Y} куни бошидан сотилгани ҳисобланади." if early else
-             f"\n\n🕐 Фақат партия келгандан ({came(x)}) кейинги сотувлар ҳисобланади.")
-    if before and not early:
-        hint += f"\nШу куни ундан олдин сотилган: {fmt_som(sum(y.revenue for y in before))}. У бу партияга кирмаган."
+    early = (doc_id, pid) in b.early
+    hint = f"\n\n🕐 {x.day:%d.%m.%Y} куни бошидан сотилгани ҳисобланади." if early else ""
+    if len(b.rivals(x)) and x.open:
+        hint += "\n\n🧺 Бошқа очиқ партия ҳам бор: сотувда қайси биридан экани сўралади."
     await show(event, f"{lot_text(b, x)}\n\n<b>Нима сотилди:</b>\n{parts or 'Ҳали сотув йўқ.'}{hint}", kb(
         [btn("🔗 Шундан чиқадиган товарлар", "lpart", shop.id, doc_id, f"{pid}")],
         [btn("✅ Партия тугади, ёпиш", "lclose", shop.id, doc_id, str(pid))] if not x.closed and x.open else [],
         [btn("↩️ Қайта очиш", "lopen", shop.id, doc_id, str(pid))] if x.closed else [],
-        *[[btn(f"⚠️ Эскиси: {lot_name(b, y)}", "lot", shop.id, y.doc_id, str(y.product_id))] for y in older[:3]],
-        [btn("🕐 Олдингиларни чиқариб ташлаш" if early else "🕐 Шу кунги олдингиларни ҳам қўшиш", "learly", shop.id, doc_id,
-             str(pid))] if early or before else [],
+        [btn("🕐 Олдингиларни чиқариб ташлаш", "learly", shop.id, doc_id, str(pid))] if early else [],
         [btn("📄 Харид ҳужжати", "d", shop.id, doc_id)],
         [btn("🧺 Партиялар", "lots", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
@@ -278,7 +272,7 @@ def make() -> Router:
     async def early(c: CallbackQuery, callback_data: Cb, s, user):
         shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
         pid = int(callback_data.arg)
-        await P.set_early(s, user, shop, callback_data.id, pid)
+        await P.drop_early(s, user, shop, callback_data.id, pid)
         await s.commit()
         await lot_card(c, s, user, shop.id, callback_data.id, pid)
 

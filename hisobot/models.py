@@ -147,6 +147,15 @@ class OldStockCost(Base):
     price: Mapped[int] = mapped_column(BigInteger)
 
 
+class LineLot(Base):
+    """Sotuvning n-qatori qaysi partiyadan (tanlangan bo'lsa). Nollar - eski qoldiqdan, partiyasiz."""
+    __tablename__ = "line_lots"
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), primary_key=True)
+    n: Mapped[int] = mapped_column(primary_key=True)
+    lot_doc: Mapped[int]
+    lot_product: Mapped[int]
+
+
 class LotEarly(Base):
     """Partiyaga shu kuni undan oldin yozilgan sotuvlar ham kiradi (xarid kech yozilgan)."""
     __tablename__ = "lot_early"

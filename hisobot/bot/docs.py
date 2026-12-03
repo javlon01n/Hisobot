@@ -155,10 +155,53 @@ def items_of(d) -> list[D.Item]:
     return [D.Item(**i) for i in d["items"]]
 
 
+def lot_label(b, x, opts) -> str:
+    from .profit import came
+
+    age = "" if len(opts) < 2 else " (эски)" if x is opts[0] else " (янги)" if x is opts[-1] else ""
+    return f"{b.products[x.product_id].name} · {came(x)[:5] + came(x)[10:]}{age}"
+
+
+async def ask_lot(event, s, state: FSMContext, d: dict) -> bool:
+    """Bir nechta ochiq partiya bo'lsa, sotilgan tovar qaysi biridan ekanini so'raydi. Bitta bo'lsa o'zi yoziladi."""
+    if Kind(d["kind"]) != Kind.sale or all(i["lot"] for i in d["items"]):
+        return False
+    b, force = await P.book(s, d["shop"]), d.get("relot")
+    for n, i in enumerate(d["items"]):
+        opts = b.options(i["product_id"], bool(force))[-8:]
+        if i["lot"] or len(opts) < (1 if force else 2):
+            continue
+        await state.set_state(Draft.edit)
+        await show(event, f"🧺 <b>{esc(i['name'])}</b>, {fmt_qty(i['qty'], i['unit'])}\n\nҚайси партиядан сотилди?", kb(
+            *[[btn(lot_label(b, x, opts), "dlot", arg=f"{n}-{x.doc_id}-{x.product_id}")] for x in opts],
+            [btn("🕰 Эски қолдиқдан, партиясиз", "dlot", arg=f"{n}-0-0")]))
+        return True
+    if force:
+        await state.update_data(relot=False)
+    return False
+
+
+async def lot_lines(s, d: dict) -> tuple[str, bool]:
+    """Tanlangan partiyalar matni va tanlasa bo'ladimi."""
+    if Kind(d["kind"]) != Kind.sale or not d["items"]:
+        return "", False
+    b = await P.book(s, d["shop"])
+    out = []
+    for i in d["items"]:
+        if i["lot"] == "0-0":
+            out.append(f"🕰 {esc(i['name'])}: эски қолдиқдан")
+        for x in b.lots:
+            if f"{x.doc_id}-{x.product_id}" == i["lot"]:
+                out.append(f"🧺 {esc(i['name'])}: {esc(lot_label(b, x, []))}")
+    return "\n".join(out), any(b.options(i["product_id"], True) for i in d["items"])
+
+
 async def draft(event, s, user, state: FSMContext) -> None:
     d, _, _, p = await load(s, user, state)
     if not d.get("doc") and Kind(d["kind"]) not in D.MONEY and not d["items"]:
         await pick(event, s, user, state)  # bo'sh ro'yxatda qoladigan joy yo'q: tovar so'raladi
+        return
+    if await ask_lot(event, s, state, d):
         return
     await state.set_state(Draft.note if Kind(d["kind"]) in D.FIXES and not d["note"] else Draft.edit)
     editing = d.get("doc")
@@ -188,6 +231,9 @@ async def draft(event, s, user, state: FSMContext) -> None:
     if kind not in D.MONEY:
         out.append("Яна товар қайтган бўлса, «➕ Яна товар қўшиш»ни босинг." if in_return(d)
                    else f"Яна товар бўлса, шу ерга ёзинг. {EXAMPLE}")
+    lots, can_pick = await lot_lines(s, d)
+    if lots:
+        out.append(lots)
     rows = []
     reason = kind in D.FIXES and not d["note"]
     if reason:
@@ -199,6 +245,8 @@ async def draft(event, s, user, state: FSMContext) -> None:
         if items and kind == Kind.purchase and items[-1].qty != 1000 and items[-1].total != items[-1].price:
             rows.append([btn(f"🔁 {fmt_money(items[-1].price)} ҳаммасининг нархи", "dtot", arg=str(len(items)))])
         if items:
+            if can_pick:
+                rows.append([btn("🧺 Партияни танлаш", "dlots")])
             rows.append([btn("➖ Товарни олиб ташлаш", "ddel")] + (
                 [] if in_return(d) else [btn("🏷 Чегирма", "dask", arg="discount")]))
     else:
@@ -554,14 +602,7 @@ async def after_save(event, s, shop, doc, balance: int, tail: str) -> None:
     lots = []
     if kind == Kind.purchase:
         tail += "\n\n🧺 Янги партия очилди: сотилгани ва фойдаси «Партиялар»да кўринади."
-        book = await P.book(s, shop.id)
-        old = {id(y): y for x in book.lots if x.doc_id == doc.id for y in book.older(x)}
-        if old:
-            tail += ("\n\n⚠️ <b>Эски партия ҳали очиқ.</b> Тугаган бўлса, ёпинг: шунда янги сотувлар "
-                     "янги партияга ёзилади ва фойдаси алоҳида чиқади.")
-        lots = [btn(f"✅ Эскиси тугади: {book.products[y.product_id].name}", "lclose", shop.id, y.doc_id, str(y.product_id))
-                for y in list(old.values())[:3]]
-        lots += [btn(f"🧺 Партия: {x.name}", "lot", shop.id, doc.id, str(x.product_id)) for x in doc.lines[:3]]
+        lots = [btn(f"🧺 Партия: {x.name}", "lot", shop.id, doc.id, str(x.product_id)) for x in doc.lines[:3]]
     if p.phone and not await registered(s, p.phone):
         tail += "\n\n📭 Ҳамкор ҳали ботга кирмаган, хабар бормади. Унга ҳавола юборинг."
         me = await event.bot.me()
@@ -722,6 +763,26 @@ def make() -> Router:
         await draft(c, s, user, state)
 
     in_draft = r.callback_query
+
+    @in_draft(StateFilter(Draft), Cb.filter((F.do == "dlot") & F.arg.regexp(r"^[0-9]{1,2}-[0-9]{1,12}-[0-9]{1,12}$")))
+    async def choose_lot(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        d, shop, _, _ = await load(s, user, state)
+        n, doc, pid = (int(x) for x in callback_data.arg.split("-"))
+        items = d["items"]
+        if n >= len(items) or items[n]["lot"]:
+            raise InputError("Бу тугма эскирган")
+        b = await P.book(s, shop.id)
+        if doc and (doc, pid) not in {(x.doc_id, x.product_id) for x in b.options(items[n]["product_id"], True)}:
+            raise InputError("Бу партия топилмади, қайта танланг")
+        items[n]["lot"] = f"{doc}-{pid}"
+        await state.update_data(items=items)
+        await draft(c, s, user, state)
+
+    @in_draft(StateFilter(Draft), Cb.filter(F.do == "dlots"))
+    async def change_lots(c: CallbackQuery, s, user, state: FSMContext):
+        d = await state.get_data()
+        await state.update_data(items=[{**i, "lot": ""} for i in d["items"]], relot=True)
+        await draft(c, s, user, state)
 
     @in_draft(StateFilter(Draft), Cb.filter(F.do == "dback"))
     async def back(c: CallbackQuery, s, user, state: FSMContext):
@@ -1020,13 +1081,13 @@ def make() -> Router:
         doc = await shop_document(s, shop.id, callback_data.id)
         if not can_cancel(m, user, doc):
             raise Denied("Бу ҳужжатни таҳрирлай олмайсиз")
-        links = await returns.links_of(s, doc)
+        links, lots = await returns.links_of(s, doc), await D.lots_of(s, doc)
         await state.set_data({
             "shop": shop.id, "partner": doc.partner_id, "kind": Kind(doc.kind).value, "doc": doc.id,
             "seen": D.fingerprint(doc), "day": doc.doc_date.isoformat(), "note": doc.note or "",
             "amount": doc.total if Kind(doc.kind) in D.MONEY else 0,
             "discount": fmt_money(doc.discount) if doc.discount else "",
-            "items": [asdict(D.Item(x.product_id, x.name, x.unit, x.qty, x.price, x.total, links.get(n, 0)))
+            "items": [asdict(D.Item(x.product_id, x.name, x.unit, x.qty, x.price, x.total, links.get(n, 0), lots.get(n, "auto")))
                       for n, x in enumerate(doc.lines)], "free": not links})
         await draft(c, s, user, state)
 

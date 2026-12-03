@@ -65,8 +65,12 @@ async def test_whole_bought_parts_sold(t):
     assert "90 000" in await t.press(MAIN, "psrc", shop, lahm, str(cow))
     assert await gain(t, shop) == (0, 0, 0, 350_000)  # moldan oldin sotilgan, unga qo'shilmaydi
     doc = await t.scalar(select(Document.id).where(Document.kind == Kind.purchase))
-    assert "кирмаган" in await t.press(MAIN, "lot", shop, doc, str(cow))
-    assert "куни бошидан" in await t.press(MAIN, "learly", shop, doc, str(cow))
+    # Sotuvni tahrirlab, partiyasini tanlasa bo'ladi.
+    old = await t.scalar(select(Document.id).where(Document.kind == Kind.sale))
+    await t.press(MAIN, "dedit", shop, old)
+    assert "Қайси партиядан" in await t.press(MAIN, "dlots")
+    await t.press(MAIN, "dlot", arg=f"0-{doc}-{cow}")
+    await t.press(MAIN, "dsave")
     assert await gain(t, shop) == (300_000, 180_000, 120_000, 50_000)
     await t.press(MAIN, "pcost", shop, bone)
     assert "30 000 сўм" in await t.say(MAIN, "30.000")
@@ -147,7 +151,7 @@ async def test_whole_sheep_sold_by_kg(t):
     # Yangi qo'y: eskisi yopilmaguncha sotuv eskisiga yoziladi.
     await deal(t, shop, "purchase", "Фермер", "1 қўй 5 000 000")
     new = await t.scalar(select(Document.id).order_by(Document.id.desc()))
-    assert "эскироқ партияси ҳали очиқ" in await t.press(MAIN, "lot", shop, new, str(sheep))
+    assert "Бошқа очиқ партия" in await t.press(MAIN, "lot", shop, new, str(sheep))
     assert "Партия тугадими" in await t.press(MAIN, "lclose", shop, doc, str(sheep))
     assert "Фойда: <b>500 000" in await t.press(MAIN, "lclose2", shop, doc, str(sheep))
     await deal(t, shop, "sale", "Али", "Қўй гўшти 10 кг 100.000")
@@ -206,7 +210,7 @@ async def test_new_lot_counts_only_its_own_sales(t):
     buqa = await prod(t, "Буқа")
     second = await t.scalar(select(Document.id).order_by(Document.id.desc()))
     await t.press(MAIN, "lpart", shop, second, f"{buqa}-{son}")
-    assert "эскироқ партияси" in await t.press(MAIN, "lot", shop, second, str(buqa))
+    assert "Бошқа очиқ партия" in await t.press(MAIN, "lot", shop, second, str(buqa))
     await deal(t, shop, "sale", "Али", "Сон 20 кг 100 000")
     assert [x.sold // 100 for x in await lots(t, shop)] == [5_000_000, 0]
     assert "Янгиси келганда" in await t.press(MAIN, "lclose", shop, first, str(mol))
@@ -223,10 +227,53 @@ async def test_second_lot_of_same_product_asks_to_close(t):
     await t.say(MAIN, "Бозор")
     await t.say(MAIN, SKIP)
     await t.say(MAIN, "1 қўй 6 000 000")
-    assert "Эски партия ҳали очиқ" in await t.press(MAIN, "dsave")
+    assert "Эски партия" not in await t.press(MAIN, "dsave")
     sheep = await prod(t, "қўй")
     old, new = [await t.scalar(select(Document.id).order_by(Document.id).offset(n)) for n in (0, 1)]
     assert "топилмади" in await t.press(MAIN, "lclose3", shop, new, f"{sheep}-{old}")  # eskisi yangisidan keyin kelmagan
     for do in ("learly", "lclose3"):
         assert "рухсатингиз йўқ" in await t.press(STRANGER, do, shop, old, f"{sheep}" + (f"-{new}" if do == "lclose3" else ""))
     assert "рухсатингиз йўқ" in await t.press(STRANGER, "pold", shop, sheep)
+
+
+async def test_sale_asks_which_open_lot(t):
+    """Ikki mol ham ochiq: har sotuvda qaysi biridan ekani tanlanadi, qaytarish ham o'shanga."""
+    shop = await shop_of(t)
+    await deal(t, shop, "purchase", "Фермер", "Мол 1 бош 2 000 000")
+    mol = await prod(t, "Мол")
+    first = await t.scalar(select(Document.id))
+    await deal(t, shop, "sale", "Али", "Сон 1 кг 100 000")
+    son = await prod(t, "Сон")
+    await t.press(MAIN, "lpart", shop, first, f"{mol}-{son}")
+    await deal(t, shop, "purchase", "Бозор", "Мол 1 бош 3 000 000")
+    second = await t.scalar(select(Document.id).order_by(Document.id.desc()))
+    ali = await t.scalar(select(Partner.id).where(Partner.name == "Али"))
+
+    async def sell(qty, lot):
+        await t.press(MAIN, "dnew", shop, ali, "sale")
+        assert "Қайси партиядан" in await t.say(MAIN, f"Сон {qty} кг 100 000")
+        assert "🧺" in await t.press(MAIN, "dlot", arg=f"0-{lot}-{mol}")
+        await t.press(MAIN, "dsave")
+        return await t.scalar(select(Document.id).order_by(Document.id.desc()))
+
+    sale = await sell(10, second)
+    await sell(5, first)
+    assert [x.sold // 100 for x in await lots(t, shop)] == [600_000, 1_000_000]
+    await t.press(MAIN, "dnew", shop, ali, "ret")
+    await t.press(MAIN, "dret", shop, sale, str(son))
+    await t.say(MAIN, "4")
+    await t.press(MAIN, "dsave")
+    assert [x.sold // 100 for x in await lots(t, shop)] == [600_000, 600_000]
+    # Eski qoldiqdan sotilgani hech qaysi partiyaga kirmaydi. Begona partiya qabul qilinmaydi.
+    await t.press(MAIN, "dnew", shop, ali, "sale")
+    await t.say(MAIN, "Сон 2 кг 100 000")
+    assert "топилмади" in await t.press(MAIN, "dlot", arg="0-999-1")
+    assert "эски қолдиқдан" in await t.press(MAIN, "dlot", arg="0-0-0")
+    await t.press(MAIN, "dsave")
+    assert [x.sold // 100 for x in await lots(t, shop)] == [600_000, 600_000]
+    # Bittasi yopilsa, so'ralmaydi.
+    await t.press(MAIN, "lclose2", shop, first, str(mol))
+    await t.press(MAIN, "dnew", shop, ali, "sale")
+    assert "Қайси партиядан" not in await t.say(MAIN, "Сон 1 кг 100 000")
+    await t.press(MAIN, "dsave")
+    assert [x.sold // 100 for x in await lots(t, shop)] == [600_000, 700_000]
