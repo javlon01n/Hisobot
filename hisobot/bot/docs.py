@@ -177,10 +177,10 @@ async def ask_lot(event, s, state: FSMContext, d: dict, m) -> bool:
         price = ""
         if Perm.reports in ROLE_PERMS[Role(m.role)]:  # kassir olingan narxni ko'rmaydi
             old = b.old_cost.get(i["product_id"])
-            price = f", олинган нархи {fmt_money(old)}" if old else ", олинган нархини ёзаман"
+            price = f": {fmt_money(old)} дан олганман" if old else ": қанчага олганимни ёзаман"
         await show(event, f"🧺 <b>{esc(i['name'])}</b>, {fmt_qty(i['qty'], i['unit'])}\n\nҚайси партиядан сотилди?", kb(
             *[[btn(lot_label(b, x, opts), "dlot", arg=f"{n}-{x.doc_id}-{x.product_id}")] for x in opts],
-            [btn(f"💵 Партиясиз{price}", "dlot", arg=f"{n}-0-0")]))
+            [btn(f"💵 Бу партиялардан эмас{price}", "dlot", arg=f"{n}-0-0")]))
         return True
     if force:
         await state.update_data(relot=False)
@@ -195,7 +195,7 @@ async def lot_lines(s, d: dict) -> tuple[str, bool]:
     out = []
     for i in d["items"]:
         if i["lot"] == "0-0":
-            out.append(f"💵 {esc(i['name'])}: партиясиз")
+            out.append(f"💵 {esc(i['name'])}: партиядан эмас")
         for x in b.lots:
             if f"{x.doc_id}-{x.product_id}" == i["lot"]:
                 out.append(f"🧺 {esc(i['name'])}: {esc(lot_label(b, x, []))}")
@@ -468,8 +468,8 @@ def page_of(cb: Cb) -> int:
 
 
 TITLES = {"sale": "📤 Сотув (чиқим)", "purchase": "📥 Харид (кирим)",
-          "pay": "💵 Мижоз билан пул", "ret": "↩️ Мижоз товар қайтарди",
-          "spay": "💵 Таъминотчи билан пул", "sret": "↩️ Таъминотчига қайтариш"}
+          "pay": "💵 Мижоз: пул олдим / бердим", "ret": "↩️ Мижоз товар қайтарди",
+          "spay": "💵 Таъминотчи: пул бердим / олдим", "sret": "↩️ Таъминотчига қайтариш"}
 ADJUST = "⚖️ Эски қарз ва тузатиш"
 WHOM = {"purchase": "Кимдан олдингиз?", "sale": "Кимга сотдингиз?", "pay": "Қайси мижоз?", "ret": "Қайси мижоз?",
         "spay": "Қайси таъминотчи?", "sret": "Қайси таъминотчи?"}

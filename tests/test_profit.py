@@ -269,7 +269,7 @@ async def test_sale_asks_which_open_lot(t):
     await t.say(MAIN, "Сон 2 кг 100 000")
     assert "топилмади" in await t.press(MAIN, "dlot", arg="0-999-1")
     assert "қанчага олгансиз" in await t.press(MAIN, "dlot", arg="0-0-0")
-    assert "партиясиз" in await t.say(MAIN, "70 000")
+    assert "партиядан эмас" in await t.say(MAIN, "70 000")
     await t.press(MAIN, "dsave")
     assert [x.sold // 100 for x in await lots(t, shop)] == [600_000, 600_000]
     # Bittasi yopilsa, so'ralmaydi.
