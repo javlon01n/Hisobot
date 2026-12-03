@@ -184,3 +184,24 @@ def deals(shop: Shop, start, end, docs: list[Document], kinds=tuple(Kind)) -> by
 
 def _cols(v: int) -> tuple[str, str]:
     return (fmt_money(v) if v > 0 else "", fmt_money(-v) if v < 0 else "")
+
+
+def profit(shop: Shop, start, end, rows, total) -> bytes:
+    """Davrdagi sof foyda, tovarlar bo'yicha."""
+    p = Page(shop)
+    p.text("B", 15, "Соф фойда ҳисоботи", "C")
+    p.text("", 10, f"{start:%d.%m.%Y} – {end:%d.%m.%Y}", "C")
+    p.ln(2)
+    out = [(["Товар", "Миқдор", "Сотув", "Таннарх", "Фойда"], None)]
+    for x, t in rows:
+        cost, gain = (fmt_money(t.cost), fmt_money(t.profit)) if t.revenue or t.cost else ("номаълум", "")
+        out.append(([x.name, fmt_qty(t.qty, x.unit) if t.qty >= 0 else "−" + fmt_qty(-t.qty, x.unit),
+                     fmt_money(t.revenue + t.unknown), cost, gain], None))
+    out.append(([("Жами (таннархи маълум)", 2), fmt_money(total.revenue), fmt_money(total.cost),
+                 fmt_money(total.profit)], BOLD))
+    if total.unknown:
+        out.append(([("Таннархи номаълум сотув", 2), fmt_money(total.unknown), "", ""], None))
+    p.grid((40, 24, 30, 30, 30), ("LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"), out)
+    p.ln(3)
+    p.text("", 9, "Ижара, иш ҳақи каби харажатлар айрилмаган. Таннархи номаълум сотув фойдага қўшилмаган.")
+    return p.done()

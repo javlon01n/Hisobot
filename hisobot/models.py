@@ -120,6 +120,14 @@ class Product(Base):
     unit: Mapped[str] = mapped_column(String(10))
 
 
+class ProductCost(Base):
+    """Tannarx qoidasi: qo'lda narx (1 birlik) yoki qaysi olingan tovardan chiqishi."""
+    __tablename__ = "product_costs"
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    price: Mapped[int | None] = mapped_column(BigInteger)
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
+
+
 class Document(Base):
     __tablename__ = "documents"
     __table_args__ = (

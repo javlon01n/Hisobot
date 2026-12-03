@@ -126,3 +126,13 @@ def deals(shop: Shop, start, end, docs: list[Document], kinds=tuple(Kind)) -> by
                      _som(sum(d.total for d in docs if Kind(d.kind) == k))])
         bold.add(len(rows) - 1)
     return book(rows, WIDTHS + [24], bold)
+
+
+def profit(shop: Shop, start, end, rows, total) -> bytes:
+    """Davrdagi sof foyda, tovarlar bo'yicha."""
+    out = [["Соф фойда ҳисоботи"], ["Дўкон", shop.name], ["Давр", f"{start:%d.%m.%Y} – {end:%d.%m.%Y}"], [],
+           ["Товар", "Миқдор", "Бирлик", "Сотув", "Таннарх", "Фойда", "Таннархи номаълум сотув"]]
+    for x, t in rows:
+        out.append([x.name, Decimal(t.qty) / 1000, x.unit, _som(t.revenue), _som(t.cost), _som(t.profit), _som(t.unknown)])
+    out.append(["Жами", None, None, _som(total.revenue), _som(total.cost), _som(total.profit), _som(total.unknown)])
+    return book(out, [28, 12, 10, 18, 18, 18, 26], {0, 4, len(out) - 1})

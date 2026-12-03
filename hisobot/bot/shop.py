@@ -6,6 +6,7 @@ from aiogram.types import CallbackQuery, Message
 
 from .. import documents as D
 from .. import ledger, sides
+from .. import profit as P
 from .. import reports as R
 from ..access import ROLE_PERMS, Perm, in_grace, can_write, require_member, shop_partner
 from ..models import Kind, Role
@@ -52,11 +53,17 @@ async def panel(event, s, user, shop_id: int, side: str = sides.CUSTOMER) -> Non
     perms, buy = ROLE_PERMS[Role(m.role)], side == sides.SUPPLIER
     text = f"📥 <b>Харид бўлими</b>\n{esc(shop.name)}" if buy else f"🏪 <b>{esc(shop.name)}</b>\n{ROLE_NAMES[Role(m.role)]}"
     if Perm.reports in perms:
+        book = None if buy else await P.book(s, shop.id)
         for title, code in (("Бугун", "day"), ("Бу ой", "month")):
             t = await R.turnover(s, shop.id, *R.period(code))
             text += f"\n\n📅 <b>{title}</b>\n" + (
                 f"Харид: <b>{fmt_money(t[Kind.purchase])}</b>\nПул бердим: <b>{fmt_money(t[Kind.pay_out])}</b>" if buy else
                 f"Сотув: <b>{fmt_money(t[Kind.sale])}</b>\nПул олдим: <b>{fmt_money(t[Kind.pay_in])}</b>")
+            if book:
+                got = book.total(*R.period(code))
+                text += f"\n{'Соф фойда' if got.profit >= 0 else 'Зарар'}: <b>{fmt_money(abs(got.profit))}</b>"
+                if got.unknown:
+                    text += f"\n⚠️ Таннархи номаълум сотув: {fmt_money(got.unknown)}"
         rows = sides.owing(await ledger.shop_balances(s, shop.id), await sides.sides(s, shop.id), side)
         for title, sign in (("🟢 Менга қарздор", 1), ("🔴 Мен қарздорман", -1))[::-1 if buy else 1]:
             total = sum(b * sign for _, b in rows if b * sign > 0)
@@ -78,6 +85,8 @@ async def panel(event, s, user, shop_id: int, side: str = sides.CUSTOMER) -> Non
         [btn("🧾 Харид ёзувлари" if buy else "🧾 Сотув ёзувлари", "all", shop.id, arg=side)],
         [btn("📈 Харид ҳисоботи" if buy else "📈 Сотув ҳисоботи", "rep", shop.id, 2 if buy else 1, "month")]
         if Perm.reports in perms else [],
+        [btn("💹 Соф фойда", "prof", shop.id, arg="month")] if Perm.reports in perms and not buy else [],
+        [btn("📦 Товарлар: қолдиқ ва таннарх", "stock", shop.id)] if Perm.reports in perms else [],
         *([[btn("🏠 Сотув, бош саҳифа", "sh", shop.id)]] if buy else [
             [btn("📥 Харид бўлими", "buy", shop.id)],
             [btn("🔑 Админлар", "ml", shop.id)] if Perm.manage in perms else [],

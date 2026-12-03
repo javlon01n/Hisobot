@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from .. import documents as D
 from .. import ledger, sides
+from .. import profit as P
 from ..access import (
     ROLE_PERMS, Denied, Perm, can_cancel, can_write, memberships, partner_document, require_member, require_partner,
     shop_document, shop_partner,
@@ -268,7 +269,12 @@ async def add_text(s, user, state: FSMContext, text: str) -> bool:
 async def view(event, s, user, shop_id: int, doc_id: int) -> None:
     shop, m = await require_member(s, user, shop_id)
     doc = await shop_document(s, shop.id, doc_id)
-    await show(event, doc_text(doc, shop.name, False), kb(
+    extra = ""
+    if Perm.reports in ROLE_PERMS[Role(m.role)] and Kind(doc.kind) in (Kind.sale, Kind.return_in):
+        from .profit import doc_profit
+
+        extra = doc_profit(await P.book(s, shop.id), doc)
+    await show(event, doc_text(doc, shop.name, False) + extra, kb(
         [btn("💰 Пулини ёзиш", "dpart", shop.id, doc.id)]
         if not doc.cancelled_at and Kind(doc.kind) in (Kind.sale, Kind.purchase) and can_write(shop)
         and not await s.scalar(select(Document.id).where(Document.request_key == f"pay-{doc.id}")) else [],
