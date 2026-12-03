@@ -219,3 +219,21 @@ async def test_phone_step_taken_number(t):
     await t.say(MAIN, "Янги")
     assert "бошқа ҳамкорга" in await t.phone(MAIN, PHONES[CLIENT])
     assert "Янги" in await t.say(MAIN, SKIP)
+
+
+async def test_partners_stand_apart(t):
+    """Har bir hamkor orasida bo'sh qator bor, tez yozuv har qanday ekranda ishlaydi."""
+    shop = await shop_of(t)
+    for name in ("Биринчи", "Иккинчи"):
+        assert "сотувми ёки харидми" in await t.say(MAIN, "Mol bo‘yin 5kg 135 000")
+        await t.press(MAIN, "go", shop, arg="sale")
+        await t.press(MAIN, "pnew", shop, arg="sale")
+        await t.say(MAIN, name)
+        assert "675 000" in await t.say(MAIN, SKIP)
+        await t.press(MAIN, "dsave")
+    assert "Биринчи\n<b>675 000</b>\n\n👤 Иккинчи" in await t.press(MAIN, "debt", shop)
+    for do in ("pl", "sh"):
+        assert "</b>\n\n🟢 Иккинчи" in await t.press(MAIN, do, shop)
+    for do, arg in (("debt", ""), ("rep", "day"), ("all", ""), ("set", "")):
+        await t.press(MAIN, do, shop, arg=arg)
+        assert "сотувми ёки харидми" in await t.say(MAIN, "Mol bo‘yin 5kg 135 000")
