@@ -147,5 +147,25 @@ def akt(shop: Shop, partner: Partner, st: Statement) -> bytes:
     return bytes(p.output())
 
 
+def deals(shop: Shop, start, end, docs: list[Document]) -> bytes:
+    """Do'konning davrdagi hamma savdosi."""
+    p = Page(shop)
+    p.text("B", 15, "Савдо ҳисоботи", "C")
+    p.text("", 10, f"{shop.name}\n{start:%d.%m.%Y} – {end:%d.%m.%Y}", "C")
+    p.ln(2)
+    rows = [(["Сана", "Ҳужжат", "Ҳамкор", "Сумма"], None)]
+    for d in docs:
+        text = f"{d.number}, {SHOP_NAMES[Kind(d.kind)]}"
+        for x in d.lines:
+            text += f"\n{x.name}: {fmt_qty(x.qty, x.unit)} × {fmt_money(x.price)} = {fmt_money(x.total)}"
+        if d.note:
+            text += f"\nИзоҳ: {d.note}"
+        rows.append(([f"{d.doc_date:%d.%m.%Y}", text, d.partner.name, fmt_money(d.total)], None))
+    for k, name in SHOP_NAMES.items():
+        rows.append(([(f"Жами: {name}", 3), fmt_money(sum(d.total for d in docs if Kind(d.kind) == k))], BOLD))
+    p.grid((22, 72, 30, 30), ("LEFT", "LEFT", "LEFT", "RIGHT"), rows)
+    return bytes(p.output())
+
+
 def _cols(v: int) -> tuple[str, str]:
     return (fmt_money(v) if v > 0 else "", fmt_money(-v) if v < 0 else "")

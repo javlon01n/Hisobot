@@ -92,3 +92,10 @@ async def top_partners(s: AsyncSession, shop_id: int, kind: Kind, start: date, e
                 Document.cancelled_at.is_(None), Document.doc_date.between(start, end))
          .group_by(Partner.id, Partner.name).order_by(total.desc()).limit(n))
     return [(name, int(v)) for name, v in (await s.execute(q)).all()]
+
+
+async def deals(s: AsyncSession, shop_id: int, start: date, end: date) -> list[Document]:
+    return list(await s.scalars(
+        select(Document).where(
+            Document.shop_id == shop_id, Document.cancelled_at.is_(None),
+            Document.doc_date.between(start, end)).order_by(Document.doc_date, Document.id)))
