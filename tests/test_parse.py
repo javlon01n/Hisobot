@@ -16,6 +16,12 @@ from hisobot.parse import parse_amount_note, parse_line, qty_for, unit_for_new
     ("2 кг гўшт 145000", "гўшт", 2000, "кг", 145000),
     ("Тухум 30 та 1500", "Тухум", 30000, "дона", 1500),
     ("Гўшт 145 000", "Гўшт", 1000, "кг", 145000),
+    ("Go'sht 2 kg 100.000", "Go'sht", 2000, "кг", 100000),
+    ("Go'sht 2.5 kg 1.250.000 so'm", "Go'sht", 2500, "кг", 1250000),
+    ("Гўшт 100.000", "Гўшт", 1000, "кг", 100000),
+    ("Мол ёғи 84 22.000", "Мол ёғи", 84000, "кг", 22000),
+    ("2 кг гўшт 145,000", "гўшт", 2000, "кг", 145000),
+    ("Гўшт 1.500 кг 100.000", "Гўшт", 1500, "кг", 100000),
     ("Lahm go'sht 1 kg narxi 1,5 mln", "Lahm go'sht", 1000, "кг", 1500000),
 ])
 def test_line(text, name, qty, unit, price):
@@ -40,6 +46,8 @@ def test_total_and_ambiguous():
 
 def test_amount_with_note():
     assert parse_amount_note("140000") == (14000000, "")
+    assert parse_amount_note("140.000") == parse_amount_note("140.000 so'm") == (14000000, "")
+    assert parse_amount_note("140.000 гўшт учун") == (14000000, "гўшт учун")
     assert parse_amount_note("140 000 so'm") == (14000000, "")
     assert parse_amount_note("140000 гўшт учун") == (14000000, "гўшт учун")
     assert parse_amount_note("Go'sht 140000 so'm") == (14000000, "Go'sht")

@@ -15,6 +15,13 @@ class InputError(ValueError):
 
 _NUM = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _GROUPED = re.compile(r"[0-9]{1,3}(?: [0-9]{3})+(?:\.[0-9]+)?")
+# 100.000 yoki 1,250,000: nuqta/verguldan keyin roppa-rosa 3 raqam bo'lsa, bu minglik.
+_THOUSANDS = re.compile(r"([1-9][0-9]{0,2}(?:([.,])[0-9]{3})(?:\2[0-9]{3})*)((?!\2)[.,][0-9]{1,2})?")
+
+
+def _join_thousands(text: str) -> str:
+    m = _THOUSANDS.fullmatch(text.strip())
+    return re.sub(r"[.,]", "", m[1]) + (m[3] or "") if m else text
 
 
 def _decimal(text: str) -> Decimal:
@@ -34,7 +41,7 @@ def _to_int(value: Decimal, scale: int, error: str) -> int:
 
 
 def parse_money(text: str, *, allow_zero: bool = False) -> int:
-    """'128 000', '128000,50', '128 минг', '2,5 млн' -> tiyin."""
+    """'128 000', '128.000', '128000,50', '128 минг', '2,5 млн' -> tiyin."""
     s = text.lower().strip()
     s = re.sub(r"\s*(сўм|сум|so'm|so‘m|som)\.?$", "", s)
     mult = 1
@@ -42,9 +49,10 @@ def parse_money(text: str, *, allow_zero: bool = False) -> int:
     if m:
         mult = 1000 if m.group(1) in ("минг", "ming") else 1_000_000
         s = s[: m.start()]
-    elif re.fullmatch(r"\s*\d{1,3}([.,]\d{3})+\s*", s):
-        # 128.000 so'mmi yoki 128 so'mmi, aniq emas. Taxmin qilmaymiz.
-        raise InputError("Мингликни нуқта ёки вергулсиз ёзинг. Масалан: 128000")
+    else:
+        s = _join_thousands(s)
+        if re.search(r"[.,][0-9]{3,}$", s):  # 100.0000: nol ortiqcha yozilgan, taxmin qilmaymiz
+            raise InputError("Суммани тушунмадим. Масалан: 100 000 ёки 100.000")
     value = _to_int(_decimal(s) * mult, 100, "Тийин 2 хонадан ошмасин. Масалан: 128000,50")
     if value == 0 and not allow_zero:
         raise InputError("Сумма нолдан катта бўлсин")
@@ -68,6 +76,8 @@ def parse_qty(text: str, unit: str) -> int:
             mult = Decimal(1000)
         elif word not in (unit, latin):
             raise InputError(f"Бу товар «{unit}» билан ўлчанади")
+    if unit in ("дона", "қоп"):  # 1.000 дона - ming dona, lekin 1.500 кг - bir yarim kilo
+        s = _join_thousands(s)
     value = _to_int(_decimal(s) * mult, 1000, "Миқдор 0,001 дан майда бўлмасин")
     if value == 0:
         raise InputError("Миқдор нолдан катта бўлсин")

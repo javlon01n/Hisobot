@@ -13,7 +13,7 @@ UNIT_WORDS = {
 }
 _UNITS = "|".join(sorted(UNIT_WORDS, key=len, reverse=True))
 _NUM = r"\d+(?:[.,]\d+)?"
-_MONEY = rf"(?:\d{{1,3}}(?: \d{{3}})+(?:,\d{{1,2}})?|{_NUM})(?: ?(?:минг|ming|млн|mln))?"
+_MONEY = rf"(?:\d{{1,3}}(?: \d{{3}})+(?:,\d{{1,2}})?|[1-9]\d{{0,2}}(?:[.,]\d{{3}})+(?:[.,]\d{{1,2}})?|{_NUM})(?: ?(?:минг|ming|млн|mln))?"
 _CURRENCY = r"(?:сўм|сум|so'm|som|sum)(?:дан|dan)?"
 _FILL = re.compile(rf"(?<!\S)(?:[xх×*=]|дан|dan|нарх\S*|narx\S*|narh\S*|жами|jami|{_CURRENCY})(?!\S)")
 _TOTAL = re.compile(r"(?<!\S)(?:жами|jami)(?!\S)")
