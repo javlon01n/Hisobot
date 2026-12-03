@@ -7,7 +7,7 @@ from hisobot.models import Document, Kind, Partner, Product
 from test_bot import CLIENT, HELPER, MAIN, STRANGER, t  # noqa: F401
 from test_docs import add_helper, ready
 from test_reports import pdf_text
-from test_seller import shop_of
+from test_seller import buttons, shop_of
 
 
 async def deal(t, shop, what, name, *lines):
@@ -278,3 +278,35 @@ async def test_sale_asks_which_open_lot(t):
     assert "Қайси партиядан" not in await t.say(MAIN, "Сон 1 кг 100 000")
     await t.press(MAIN, "dsave")
     assert [x.sold // 100 for x in await lots(t, shop)] == [600_000, 700_000]
+
+
+async def test_asks_what_is_sold_after_purchase(t):
+    """Xarid saqlangach bot o'zi so'raydi; bir marta aytilsa, keyingi xaridda so'ramaydi."""
+    shop = await shop_of(t)
+    await deal(t, shop, "purchase", "Фермер", "1 қўй 6 000 000")
+    assert "📦 Майдаламайман, ўзини сотаман" in buttons(t)
+    sheep, doc = await prod(t, "қўй"), await t.scalar(select(Document.id))
+    assert "Бундан чиқадиган" in await t.press(MAIN, "wnew", shop, doc, str(sheep))
+    assert "нарх ва сонсиз" in await t.say(MAIN, "гўшт 3 кг 100 000")
+    await t.say(MAIN, "Лаҳм, калла, лаҳм")
+    assert {"✅ Лаҳм", "✅ калла", "✅ Тайёр"} <= set(buttons(t))
+    await t.press(MAIN, "wpart", shop, doc, f"{sheep}-{await prod(t, 'калла')}")
+    assert "⬜️ калла" in buttons(t)
+    assert "Шундан сотилади: Лаҳм" in await t.press(MAIN, "wok", shop, doc, str(sheep))
+    await deal(t, shop, "sale", "Али", "Лаҳм 60 кг 120 000")
+    assert await gain(t, shop) == (7_200_000, 6_000_000, 1_200_000, 0)
+    await deal(t, shop, "purchase", "Фермер", "1 қўй 6 000 000")
+    assert "📦 Майдаламайман, ўзини сотаман" not in buttons(t)
+
+
+async def test_two_products_asked_in_turn_and_sold_whole(t):
+    shop = await shop_of(t)
+    await deal(t, shop, "purchase", "Фермер", "Ун 10 кг 5 000", "Гуруч 10 кг 20 000")
+    doc = await t.scalar(select(Document.id))
+    assert "Гуруч" in await t.press(MAIN, "wself", shop, doc, str(await prod(t, "Ун")))
+    assert "Ўзи сотилади" in await t.press(MAIN, "wself", shop, doc, str(await prod(t, "Гуруч")))
+    await deal(t, shop, "purchase", "Фермер", "Ун 10 кг 5 000")
+    assert "📦 Майдаламайман, ўзини сотаман" not in buttons(t)
+    for do in ("wself", "wnew", "wok", "wback"):
+        await t.press(STRANGER, do, shop, doc, str(await prod(t, "Ун")))
+        assert not any("Майдаламайман" in x or "Партия" in x for x in buttons(t))

@@ -1097,6 +1097,9 @@ def make() -> Router:
         b = await ledger.balance(s, p)
         sent = created and await notify(c.bot, s, shop, doc, user, "🔔 Янги ҳужжат")
         await after_save(c, s, shop, doc, b, "\n\n📨 Ҳамкорга хабар юборилди" if sent else "")
+        if created and doc.kind == Kind.purchase and Perm.catalog in ROLE_PERMS[Role(member.role)] and isinstance(c.message, Message):
+            from .profit import after_purchase
+            await after_purchase(c.message, s, shop.id, doc)
 
     @r.callback_query(Cb.filter(F.do == "all"))
     async def all_docs(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):

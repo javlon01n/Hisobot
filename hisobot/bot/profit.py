@@ -11,9 +11,9 @@ from .. import documents as D
 from .. import pdf, xlsx
 from .. import profit as P
 from .. import reports as R
-from ..access import Perm, require_member
+from ..access import Perm, require_member, shop_document
 from ..config import local
-from ..money import fmt_qty, fmt_som, parse_money
+from ..money import InputError, fmt_qty, fmt_som, parse_money
 from ..paid import Summary, summary
 from .stats import PICK, pick_dates, send_pdf
 from .ui import PAGE, Cb, btn, esc, kb, page_row, show
@@ -25,6 +25,7 @@ LOTS = 5
 class Cost(StatesGroup):
     price = State()
     old = State()
+    parts = State()
 
 
 def total_text(t: P.Total) -> str:
@@ -181,6 +182,34 @@ async def lot_card(event, s, user, shop_id: int, doc_id: int, pid: int) -> None:
         [btn("🧺 Партиялар", "lots", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
 
+def part_rows(b, pid: int):
+    """Shu tovardan chiqishi mumkin bo'lganlar."""
+    return sorted((p for p in b.products.values() if p.id != pid and not b.is_source(p.id)
+                   and not b.bought(p.id) or pid in b.sources.get(p.id, ())), key=lambda p: p.name.casefold())[:60]
+
+
+async def ask_parts(event, s, shop_id: int, doc_id: int, pid: int) -> None:
+    """Xariddan keyin: bundan nima sotiladi?"""
+    b, x = await P.find_lot(s, shop_id, doc_id, pid)
+    name = b.products[x.product_id].name
+    rows = part_rows(b, pid)
+    on = [p for p in rows if pid in b.sources.get(p.id, ())]
+    await show(event, f"📦 <b>{esc(name)}</b>\n\n<b>Бундан нима сотасиз?</b>\n"
+                      "Майдалаб сотсангиз, чиқадиган товарларни белгиланг ёки янгисини ёзинг. "
+                      "Шунда соф фойда ўзи ҳисобланади.", kb(
+        *[[btn(f"{'✅' if p in on else '⬜️'} {p.name}", "wpart", shop_id, doc_id, f"{pid}-{p.id}")] for p in rows],
+        [btn("✏️ Янги товар ёзиш", "wnew", shop_id, doc_id, str(pid))],
+        [btn("✅ Тайёр", "wok", shop_id, doc_id, str(pid)) if on
+         else btn("📦 Майдаламайман, ўзини сотаман", "wself", shop_id, doc_id, str(pid))]))
+
+
+async def after_purchase(event, s, shop_id: int, doc) -> bool:
+    left = await P.undecided(s, shop_id, doc)
+    if left:
+        await ask_parts(event, s, shop_id, doc.id, left[0])
+    return bool(left)
+
+
 async def product_card(event, s, user, shop_id: int, pid: int) -> None:
     shop, m = await require_member(s, user, shop_id, Perm.reports)
     p = await D.product(s, shop.id, pid)
@@ -287,12 +316,75 @@ def make() -> Router:
             await P.set_source(s, user, shop, n, pid, pid not in b.sources.get(n, ()))
             await s.commit()
             b = await P.book(s, shop.id)
-        rows = sorted((p for p in b.products.values() if p.id != pid and not b.is_source(p.id)
-                       and not b.bought(p.id) or pid in b.sources.get(p.id, ())), key=lambda p: p.name.casefold())[:60]
+        rows = part_rows(b, pid)
         await show(c, f"📦 <b>{esc(lot_name(b, x))}</b>\n\nШу партияни майдалаб нималар сотасиз? Уларни босиб белгиланг. "
                       "Янги товар бўлса, аввал сотувда ёзинг." + ("" if rows else "\n\nҲали белгилайдиган товар йўқ."), kb(
             *[[btn(f"{'✅' if pid in b.sources.get(p.id, ()) else '⬜️'} {p.name}", "lpart", shop.id, x.doc_id, f"{pid}-{p.id}")]
               for p in rows], [btn("⬅️ Тайёр", "lot", shop.id, x.doc_id, str(pid))]))
+
+    # --- xariddan keyingi savol ---
+    @r.callback_query(Cb.filter((F.do == "wpart") & F.arg.regexp(r"^[0-9]{1,12}-[0-9]{1,12}$")))
+    async def w_part(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        await state.clear()
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
+        pid, n = map(int, callback_data.arg.split("-"))
+        b, _ = await P.find_lot(s, shop.id, callback_data.id, pid)
+        await P.set_source(s, user, shop, n, pid, pid not in b.sources.get(n, ()))
+        await s.commit()
+        await ask_parts(c, s, shop.id, callback_data.id, pid)
+
+    @r.callback_query(Cb.filter((F.do == "wnew") & lot_arg))
+    async def w_new(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
+        pid = int(callback_data.arg)
+        b, x = await P.find_lot(s, shop.id, callback_data.id, pid)
+        await state.clear()
+        await state.set_state(Cost.parts)
+        await state.update_data(shop=shop.id, doc=x.doc_id, pid=pid)
+        await show(c, f"📦 <b>{esc(b.products[pid].name)}</b>\n\nБундан чиқадиган товарларни вергул билан ёзинг.\n"
+                      "Масалан: лаҳм гўшт, қовурға, калла\n\nУлар килограммда сотилади деб ёзилади.",
+                   kb([btn("⬅️ Орқага", "wback", shop.id, x.doc_id, str(pid))]))
+
+    @r.message(Cost.parts, F.text)
+    async def w_names(m: Message, s, user, state: FSMContext):
+        d = await state.get_data()
+        shop, _ = await require_member(s, user, d["shop"], Perm.catalog)
+        names = [D.clean_name(x, 60) for x in re.split(r"[,;\n]", m.text) if x.strip()][:20]
+        if not names or any(re.search(r"\d", x) or not re.search(r"[^\W\d]", x) for x in names):
+            raise InputError("Фақат товар номларини ёзинг, нарх ва сонсиз. Масалан: лаҳм гўшт, калла")
+        await P.find_lot(s, shop.id, d["doc"], d["pid"])
+        have = {p.name.casefold(): p for p in await D.products(s, shop.id)}
+        for x in names:
+            p = have.get(x.casefold()) or await D.add_product(s, user, shop, x, "кг")
+            have[x.casefold()] = p
+            await P.set_source(s, user, shop, p.id, d["pid"], True)
+        await s.commit()
+        await state.clear()
+        await ask_parts(m, s, shop.id, d["doc"], d["pid"])
+
+    @r.callback_query(Cb.filter((F.do == "wback") & lot_arg))
+    async def w_back(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        await state.clear()
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
+        await ask_parts(c, s, shop.id, callback_data.id, int(callback_data.arg))
+
+    @r.callback_query(Cb.filter(F.do.in_({"wok", "wself"}) & lot_arg))
+    async def w_done(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        await state.clear()
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.catalog)
+        pid = int(callback_data.arg)
+        b, x = await P.find_lot(s, shop.id, callback_data.id, pid)
+        if callback_data.do == "wself" and not b.is_source(pid):
+            # Eski tugma qo'lda yozilgan narxni o'chirib yubormasin.
+            if pid in await P.undecided(s, shop.id, await shop_document(s, shop.id, x.doc_id)):
+                await P.set_cost(s, user, shop, pid)
+                await s.commit()
+        if await after_purchase(c, s, shop.id, await shop_document(s, shop.id, x.doc_id)):
+            return
+        b = await P.book(s, shop.id)
+        kids = [p.name for p in part_rows(b, pid) if pid in b.sources.get(p.id, ())]
+        await show(c, f"✅ <b>{esc(b.products[pid].name)}</b>\n\n" + ("Шундан сотилади: " + esc(", ".join(kids)) if kids else "Ўзи сотилади."),
+                   kb([btn("🧺 Партия", "lot", shop.id, x.doc_id, str(pid))], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
 
     @r.callback_query(Cb.filter(F.do == "stock"))
     async def stock(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):

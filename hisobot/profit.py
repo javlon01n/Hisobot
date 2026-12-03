@@ -363,6 +363,15 @@ async def set_old_cost(s: AsyncSession, user: User, shop: Shop, pid: int, price:
     await s.flush()
 
 
+async def undecided(s: AsyncSession, shop_id: int, doc: Document) -> list[int]:
+    """Shu xariddagi, nimaga sotilishi hali aytilmagan tovarlar: o'zi sotilmagan, hech narsaga bog'lanmagan."""
+    b = await book(s, shop_id)
+    pids = list(dict.fromkeys(x.product_id for x in doc.lines))
+    told = set(await s.scalars(select(ProductCost.product_id).where(ProductCost.product_id.in_(pids))))
+    told |= {x.product_id for x in b.sold} | {x.product_id for x in b.waiting} | set(b.sources)
+    return [x for x in pids if x not in told and not b.is_source(x)]
+
+
 async def _forget(s: AsyncSession, pid: int) -> None:
     await s.execute(delete(ProductSource).where(ProductSource.product_id == pid))
 
