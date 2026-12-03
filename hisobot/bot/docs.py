@@ -259,7 +259,7 @@ async def pick(event, s, user, state: FSMContext, page: int = 0) -> None:
         return
     kind = Kind(d["kind"])
     all_ = await D.products_for(s, shop.id, kind)
-    example = "10 қоп ун 600000" if kind == Kind.purchase else "Гўшт 2 кг 145000"
+    example = "1 бош мол 15000000" if kind == Kind.purchase else "Гўшт 2 кг 145000"
     rows = [[btn(f"{p.name} ({p.unit})", "dprod", id=p.id)] for p in all_[page * PAGE:(page + 1) * PAGE]]
     can_add = Perm.catalog in ROLE_PERMS[Role(m.role)]
     await state.set_state(Draft.new_name)
@@ -297,6 +297,26 @@ async def put(event, s, user, state: FSMContext, *, price=None, total=None) -> N
     await draft(event, s, user, state)
 
 
+class NeedUnit(Exception):
+    """Yangi tovarning o'lchovi yozilmagan, so'rash kerak."""
+
+
+async def enter(event, s, user, state: FSMContext, text: str) -> bool:
+    """Yozilgan matnni qo'shadi. Yangi xarid tovarining o'lchovi noma'lum bo'lsa, tugma bilan so'raydi."""
+    try:
+        if not await add_text(s, user, state, text):
+            return False
+    except NeedUnit as e:
+        await state.update_data(pending=text[:2000], new_name=str(e))
+        await state.set_state(Draft.new_unit)
+        await show(event, f"🆕 <b>{esc(str(e))}</b>\n\nНимада ўлчанади? Бутун мол, қўй бўлса «бош» ни танланг.",
+                   kb(*[[btn(u, "dunit", arg=u)] for u in D.UNITS], [btn("⬅️ Орқага", "dback")]))
+        return True
+    await state.update_data(pending="", units={})
+    await draft(event, s, user, state)
+    return True
+
+
 async def add_text(s, user, state: FSMContext, text: str) -> bool:
     """«Гўшт 2 кг 145000» qatorlarini yozuvga qo'shadi. Tushunarsiz bo'lsa False, hech narsa qo'shilmaydi."""
     lines = [x for x in text.splitlines() if x.strip()]
@@ -313,12 +333,18 @@ async def add_text(s, user, state: FSMContext, text: str) -> bool:
     if len(items) + len(entries) > D.MAX_LINES:
         raise InputError(f"Бир ҳужжатда {D.MAX_LINES} тагача товар бўлади")
     known = {p.name.casefold(): p for p in await D.products(s, shop.id)}
+    units = d.get("units") or {}
+    for e in entries:
+        key = D.clean_name(e.name, 60).casefold()
+        if Kind(d["kind"]) == Kind.purchase and not e.unit and not e.counted and key not in known and key not in units:
+            await require_member(s, user, shop.id, Perm.catalog)
+            raise NeedUnit(D.clean_name(e.name, 60))
     for e in entries:
         name = D.clean_name(e.name, 60)
         p = known.get(name.casefold())
         if not p:
             await require_member(s, user, shop.id, Perm.catalog)
-            p = known[name.casefold()] = await D.add_product(s, user, shop, name, unit_for_new(e))
+            p = known[name.casefold()] = await D.add_product(s, user, shop, name, units.get(name.casefold()) or unit_for_new(e))
         q = qty_for(e, p.unit)
         items.append(asdict(D.Item.by_total(p, q, e.price) if e.is_total else D.Item.by_price(p, q, e.price)))
     D.totals([D.Item(**i) for i in items], d["discount"])
@@ -478,8 +504,11 @@ async def begin(event, s, user, state: FSMContext, shop_id: int, partner_id: int
     elif quick:
         await state.set_state(Draft.edit)
         try:
-            await add_text(s, user, state, quick)
-        finally:
+            added = await enter(event, s, user, state, quick)
+        except InputError:
+            await draft(event, s, user, state)
+            raise
+        if not added:
             await draft(event, s, user, state)
     else:
         await pick(event, s, user, state)
@@ -658,9 +687,7 @@ def make() -> Router:
             await amount(m, s, user, state)
         elif in_return(d):
             await pick_return(m, s, user, state, find=m.text.strip()[:60])
-        elif await add_text(s, user, state, m.text):
-            await draft(m, s, user, state)
-        else:
+        elif not await enter(m, s, user, state, m.text):
             await product_name(m, s, user, state)
 
     @r.callback_query(Draft.edit, Cb.filter((F.do == "dmeth") & F.arg.in_({"0", "1", "2"})))
@@ -786,8 +813,7 @@ def make() -> Router:
 
     @r.message(Draft.new_name, F.text)
     async def product_name(m: Message, s, user, state: FSMContext):
-        if await add_text(s, user, state, m.text):
-            await draft(m, s, user, state)
+        if await enter(m, s, user, state, m.text):
             return
         d, shop, _, _ = await load(s, user, state)
         if not re.search(r"[^\W\d]", m.text):
@@ -799,15 +825,22 @@ def make() -> Router:
                 await ask_qty(m, state, p)
                 return
         await require_member(s, user, d["shop"], Perm.catalog)
-        await state.update_data(new_name=name)
+        await state.update_data(new_name=name, pending="")
         await state.set_state(Draft.new_unit)
         await show(m, f"🆕 Янги товар: <b>{esc(name)}</b>\n\nНимада ўлчанади?",
-                   kb([btn(u, "dunit", arg=u) for u in D.UNITS], [btn("⬅️ Орқага", "dpick")]))
+                   kb(*[[btn(u, "dunit", arg=u)] for u in D.UNITS], [btn("⬅️ Орқага", "dpick")]))
 
     @in_draft(Draft.new_unit, Cb.filter(F.do == "dunit"))
     async def product_unit(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         d = await state.get_data()
         shop, _ = await require_member(s, user, d["shop"], Perm.catalog)
+        if d.get("pending"):
+            if callback_data.arg not in D.UNITS:
+                raise InputError("Бундай ўлчов бирлиги йўқ")
+            await state.update_data(units={**(d.get("units") or {}), d["new_name"].casefold(): callback_data.arg})
+            await state.set_state(Draft.edit)
+            await enter(c, s, user, state, d["pending"])
+            return
         p = await D.add_product(s, user, shop, d["new_name"], callback_data.arg)
         await s.commit()
         await ask_qty(c, state, p)

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from sqlalchemy import func, select
+from sqlalchemy import update as update_rows
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import numbers, returns
@@ -13,7 +14,7 @@ from .models import Document, DocumentEdit, Kind, Line, Member, Partner, Product
 from .money import MAX_MONEY, InputError, fmt_money, fmt_qty, fmt_som, line_total, parse_discount, price_from_total
 from .shops import audit, clean_name, lock_shop
 
-UNITS = ("кг", "дона", "литр", "қоп")
+UNITS = ("кг", "бош", "дона", "қоп", "литр")
 SHOP_NAMES = {
     Kind.purchase: "Харид (кирим)", Kind.sale: "Сотув (чиқим)",
     Kind.pay_out: "Тўлов: пул бердим", Kind.pay_in: "Тўлов: пул олдим",
@@ -251,7 +252,8 @@ async def product(s: AsyncSession, shop_id: int, pid: int) -> Product:
 
 
 async def set_unit(s: AsyncSession, user: User, shop: Shop, pid: int, unit: str) -> Product:
-    """Adashib «кг» yozilgan molni «дона»ga o'tkazish. Eski hujjatlarning matni o'zgarmaydi."""
+    """Adashib «кг» yozilgan molni «дона»ga o'tkazish. Eski yozuvlardagi o'lchov nomi ham tuzatiladi,
+    soni va summasi o'zgarmaydi."""
     if unit not in UNITS:
         raise InputError("Бундай ўлчов бирлиги йўқ")
     await lock_shop(s, shop.id)
@@ -259,6 +261,7 @@ async def set_unit(s: AsyncSession, user: User, shop: Shop, pid: int, unit: str)
     if p.unit != unit:
         audit(s, shop.id, user, f"{p.name} ўлчови: {p.unit} ўрнига {unit}")
         p.unit = unit
+        await s.execute(update_rows(Line).where(Line.product_id == p.id).values(unit=unit))
         await s.flush()
     return p
 

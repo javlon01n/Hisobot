@@ -84,13 +84,30 @@ async def test_whole_cow_by_head(t):
     """«1 bosh» dona bo'ladi, adashib kg bo'lib qolgani tuzatiladi."""
     shop = await shop_of(t)
     await deal(t, shop, "purchase", "Фермер", "Qora mol 1 bosh 15.000.000")
-    assert await t.scalar(select(Product.unit)) == "дона"
+    assert await t.scalar(select(Product.unit)) == "бош"
     cow = await t.scalar(select(Product.id))
     await t.press(MAIN, "punit", shop, cow, "кг")
     await deal(t, shop, "sale", "Али", "Сон 47 кг 135 000")
     meat = await t.scalar(select(Product.id).where(Product.name == "Сон"))
     await t.press(MAIN, "psrc", shop, meat, str(cow))
     assert (await got(t, shop))[5] == -14_865_000
-    assert "дона" in await t.press(MAIN, "punit", shop, cow)
-    await t.press(MAIN, "punit", shop, cow, "дона")
+    assert "бош" in await t.press(MAIN, "punit", shop, cow)
+    await t.press(MAIN, "punit", shop, cow, "бош")
+    buy = await t.scalar(select(Document.id).where(Document.kind == Kind.purchase))
+    assert "1 бош × 15 000 000" in await t.press(MAIN, "d", shop, buy)
     assert (await got(t, shop))[5] == 0  # 6 345 000 sotildi, mol puli hali qoplanmagan
+
+
+async def test_unit_is_asked_when_unclear(t):
+    shop = await shop_of(t)
+    await t.press(MAIN, "pnew", shop, arg="purchase")
+    await t.say(MAIN, "Фермер")
+    await t.say(MAIN, "⏭ Ҳозирча рақамсиз")
+    assert "Нимада ўлчанади" in await t.say(MAIN, "Қора мол 15 000 000\nБуқа 12 000 000")
+    assert "Буқа" in await t.press(MAIN, "dunit", arg="бош")
+    out = await t.press(MAIN, "dunit", arg="бош")
+    assert "1 бош × 15 000 000" in out and "1 бош × 12 000 000" in out
+    assert "Сақланди" in await t.press(MAIN, "dsave")
+    # Tanish tovar va o'lchovi yozilgani so'ralmaydi.
+    await deal(t, shop, "purchase", "Бозор", "Қора мол 2 дона 14 000 000")
+    assert await t.scalar(select(Document.total).order_by(Document.id.desc())) == 2_800_000_000

@@ -69,14 +69,16 @@ def parse_qty(text: str, unit: str) -> int:
     if m:
         word = m.group(1)
         s = s[: m.start()]
-        latin = {"кг": "kg", "литр": "l", "дона": "dona", "қоп": "qop"}.get(unit)
+        latin = {"кг": "kg", "литр": "l", "дона": "dona", "қоп": "qop", "бош": "bosh"}.get(unit)
         if unit == "кг" and word in ("г", "гр", "грамм", "g", "gr", "gramm"):
             mult = Decimal("0.001")
         elif unit == "кг" and word in ("т", "тонна", "t", "tonna"):
             mult = Decimal(1000)
+        elif unit in ("бош", "дона") and word in ("бош", "bosh", "дона", "dona", "та", "ta"):
+            pass  # 1 bosh va 1 dona bir xil
         elif word not in (unit, latin):
             raise InputError(f"Бу товар «{unit}» билан ўлчанади")
-    if unit in ("дона", "қоп"):  # 1.000 дона - ming dona, lekin 1.500 кг - bir yarim kilo
+    if unit in ("дона", "бош", "қоп"):  # 1.000 дона - ming dona, lekin 1.500 кг - bir yarim kilo
         s = _join_thousands(s)
     value = _to_int(_decimal(s) * mult, 1000, "Миқдор 0,001 дан майда бўлмасин")
     if value == 0:
