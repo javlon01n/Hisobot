@@ -12,6 +12,7 @@ from sqlalchemy import select
 from hisobot.bot.app import build
 from hisobot.bot.ui import Cb
 from hisobot.db import connect, create_tables
+from hisobot.shops import add_months
 from hisobot.models import Member, Partner, Shop, User
 
 OWNER, MAIN, HELPER, CLIENT, STRANGER = 1, 2, 3, 4, 5
@@ -172,9 +173,12 @@ async def test_owner_payment_and_stop(t):
     shop = await open_shop(t)
     before = await t.scalar(select(Shop.paid_until))
     await t.press(OWNER, "opay", shop)
-    assert "Масалан" in await t.say(OWNER, "100000")
-    assert "100 000 сўм" in await t.say(OWNER, "1 ой 100000")
-    assert await t.scalar(select(Shop.paid_until)) > before
+    assert "Сонни тушунмадим" in await t.say(OWNER, "бир ой")
+    out = await t.say(OWNER, "100000")
+    after = await t.scalar(select(Shop.paid_until))
+    # Oy soni so'ralmaydi: sana avtomatik, muddat eski muddat ustiga 1 oyga uzayadi.
+    assert after == add_months(before, 1)
+    assert "100 000 сўм" in out and f"{before:%d.%m.%Y} → <b>{after:%d.%m.%Y}" in out
     await t.press(OWNER, "oact", shop, arg="0")
     await t.press(OWNER, "oact", shop, arg="0")
     await t.contact(MAIN)
@@ -272,3 +276,14 @@ async def test_phone_can_be_corrected_skipped_or_cancelled(t):
     await t.press(MAIN, "mnew", shop)
     assert "Бекор қилинди" in await t.say(MAIN, "❌ Бекор қилиш")
     assert "давлат коди" in [await t.press(MAIN, "mnew", shop), await t.say(MAIN, "010-1234-5678")][1]
+
+
+async def test_start_always_returns_home(t):
+    """Yarim qolgan savoldan keyin /start bosh sahifani ochadi, summa deb o'qilmaydi."""
+    shop = await open_shop(t)
+    before = await t.scalar(select(Shop.paid_until))
+    for do in ("opay", "oswap"):
+        await t.press(OWNER, do, shop)
+        assert "Платформа" in await t.say(OWNER, "/start")
+        assert "Тушунмадим" in await t.say(OWNER, "100000")
+    assert await t.scalar(select(Shop.paid_until)) == before
