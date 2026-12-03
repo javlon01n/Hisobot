@@ -119,6 +119,36 @@ async def add_partner(
     return p
 
 
+WALK_IN = "Оддий харидор"
+
+
+async def partner_by_name(s: AsyncSession, shop_id: int, name: str) -> Partner | None:
+    # SQLite kirill harfida katta-kichikni ajratmasdan solishtira olmaydi, shuning uchun Python da.
+    rows = await s.scalars(select(Partner).where(Partner.shop_id == shop_id))
+    return next((p for p in rows if p.name.casefold() == name.casefold()), None)
+
+
+async def walk_in(s: AsyncSession, user: User, shop: Shop) -> Partner:
+    """Nomi yozilmaydigan, kelib-ketuvchi xaridorlar uchun bitta umumiy hisob."""
+    return await partner_by_name(s, shop.id, WALK_IN) or await add_partner(s, user, shop, WALK_IN, None, 0)
+
+
+async def rename_partner(s: AsyncSession, user: User, p: Partner, name: str) -> None:
+    name = clean_name(name)
+    await lock_shop(s, p.shop_id)
+    other = await partner_by_name(s, p.shop_id, name)
+    if other and other.id != p.id:
+        raise InputError("Бу номли ҳамкор бор. Бошқа ном ёзинг")
+    audit(s, p.shop_id, user, f"Ҳамкор номи: {p.name} ўрнига {name}")
+    p.name = name
+
+
+async def set_opening(s: AsyncSession, user: User, p: Partner, opening: int) -> None:
+    await lock_shop(s, p.shop_id)
+    audit(s, p.shop_id, user, f"{p.name} эски қарзи: {fmt_som(p.opening)} ўрнига {fmt_som(opening)}")
+    p.opening = opening
+
+
 async def registered(s: AsyncSession, phone: str | None) -> User | None:
     return await s.scalar(select(User).where(User.phone == phone)) if phone else None
 

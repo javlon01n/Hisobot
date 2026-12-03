@@ -2,7 +2,7 @@
 import re
 from dataclasses import dataclass
 
-from .money import InputError, parse_money, parse_qty
+from .money import InputError, norm_phone, parse_money, parse_qty
 
 UNIT_WORDS = {
     "кг": "кг", "kg": "кг", "кило": "кг", "kilo": "кг", "килограмм": "кг", "kilogramm": "кг",
@@ -82,3 +82,12 @@ def parse_amount_note(text: str) -> tuple[int, str]:
             if m:
                 return parse_money(m["a"]), m["n"].strip(" ,.;:-")[:300]
         raise first
+
+
+def split_phone(text: str) -> tuple[str, str | None]:
+    """«Сардор +998901234567» -> ism va raqam. Faqat raqam bo'lsa, ism bo'sh."""
+    s = text.strip()
+    m = re.search(r"\+?\d[\d\s()-]{7,}\d$", s)
+    if not m:
+        return s, None
+    return s[:m.start()].strip(" ,.;:-"), norm_phone(m.group())
