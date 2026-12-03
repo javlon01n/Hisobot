@@ -1,6 +1,6 @@
 from html import escape as esc
 
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import (
     CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, Message,
@@ -21,8 +21,19 @@ def btn(text: str, do: str, shop: int = 0, id: int = 0, arg: str = "") -> Inline
     return InlineKeyboardButton(text=text, callback_data=Cb(do=do, shop=shop, id=id, arg=arg).pack())
 
 
+# Yonma-yon tugmalar: telefonda yozuv qirqilmasligi uchun eng uzun yozuv.
+FIT = {2: 9, 3: 6}
+
+
 def kb(*rows: list[InlineKeyboardButton]) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[r for r in rows if r])
+    """Yozuvi sig'maydigan yonma-yon tugmalarni alohida qatorlarga ajratadi."""
+    out = []
+    for r in rows:
+        if len(r) > 1 and any(len(b.text) > FIT.get(len(r), 4) for b in r):
+            out += [[b] for b in r]
+        elif r:
+            out.append(r)
+    return InlineKeyboardMarkup(inline_keyboard=out)
 
 
 CONTACT_KB = ReplyKeyboardMarkup(
@@ -31,16 +42,29 @@ CONTACT_KB = ReplyKeyboardMarkup(
 )
 
 
+LAST: dict[int, int] = {}  # chat -> botning oxirgi ekrani (xabar raqami)
+
+
+async def drop(bot, chat: int, message_id: int) -> None:
+    """Eski ekranni o'chiradi. 48 soatdan eski xabarni Telegram o'chirtirmaydi, bu xato emas."""
+    try:
+        await bot.delete_message(chat, message_id)
+    except TelegramAPIError:
+        pass
+
+
 async def show(event: Message | CallbackQuery, text: str, markup=None) -> None:
     """Tugmada eski xabarni yangilaydi, matnda yangisini yuboradi."""
     if isinstance(event, Message):
-        await event.answer(text, reply_markup=markup)
+        LAST[event.chat.id] = (await event.answer(text, reply_markup=markup)).message_id
         return
+    LAST[event.message.chat.id] = event.message.message_id
     try:
         await event.message.edit_text(text, reply_markup=markup)
     except TelegramBadRequest as e:
         if "not modified" not in str(e):
-            await event.message.answer(text, reply_markup=markup)
+            sent = await event.message.answer(text, reply_markup=markup)
+            LAST[sent.chat.id] = sent.message_id
     await event.answer()
 
 
@@ -53,4 +77,4 @@ def page_row(do: str, shop: int, page: int, total: int) -> list[InlineKeyboardBu
     return row
 
 
-__all__ = ["CONTACT_KB", "Cb", "PAGE", "btn", "esc", "kb", "page_row", "show"]
+__all__ = ["CONTACT_KB", "Cb", "LAST", "PAGE", "btn", "drop", "esc", "kb", "page_row", "show"]

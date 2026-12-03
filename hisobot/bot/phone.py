@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from ..models import User
 from ..money import InputError, norm_phone
-from .ui import Cb, btn, kb
+from .ui import LAST, Cb, btn, drop, kb, show
 
 OWN, SKIP, CANCEL = "📱 Менинг рақамимни юбориш", "Рақами йўқ", "❌ Бекор қилиш"
 STATES: set[str] = set()
@@ -38,13 +38,16 @@ async def ask(event: Message | CallbackQuery, whose: str, optional: bool = False
         rows.append([KeyboardButton(text=SKIP)])
     rows.append([KeyboardButton(text=CANCEL)])
     m = event if isinstance(event, Message) else event.message
-    await m.answer(
+    sent = await m.answer(
         f"{whose}\n\n"
         "• Ўзингизники бўлса: пастдаги «Менинг рақамимни юбориш» тугмасини босинг.\n"
         "• Бошқа одамники бўлса: 📎 → Контакт орқали уни танлаб юборинг.\n"
         "• Ёки рақамни ёзинг: +998901234567",
         reply_markup=ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, one_time_keyboard=True))
+    LAST[sent.chat.id] = sent.message_id
     if isinstance(event, CallbackQuery):
+        # Kiritish paytida bosilgan menyu ko'rinib turmasin.
+        await drop(m.bot or event.bot, m.chat.id, m.message_id)
         await event.answer()
 
 
@@ -74,7 +77,7 @@ def step(r: Router, state_, whose: str, done, optional: bool = False, confirm: b
             return
         await state.update_data(pending=phone)
         # Raqam tugmada ham bor: eski tasdiq tugmasi yangi raqamni tasdiqlab qo'ymaydi.
-        await m.answer(f"Рақам тўғрими?\n<b>{phone}</b>", reply_markup=kb(
+        await show(m, f"Рақам тўғрими?\n<b>{phone}</b>", kb(
             [btn("✅ Тўғри", "phok", arg=phone), btn("✏️ Бошқа рақам", "phno")]))
 
     @r.callback_query(state_, Cb.filter(F.do == "phok"))

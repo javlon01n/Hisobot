@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from ..access import Denied
 from ..models import User
 from ..money import InputError
+from .ui import LAST, drop
 from . import docs, owner, settings, shop, start, stats
 
 log = logging.getLogger(__name__)
@@ -34,9 +35,15 @@ class Context(BaseMiddleware):
                     await s.rollback()
                     user = await s.scalar(select(User).where(User.telegram_id == tg.id))
             data.update(s=s, user=user, is_owner=tg.id in self.owner_ids)
+            state = data["state"]
+            asked = await state.get_state() if isinstance(event, Message) else None
+            screen = LAST.get(event.chat.id) if asked else None
             try:
                 result = await handler(event, data)
                 await s.commit()
+                # Javob qabul qilindi: eski savol chatda osilib turmasin.
+                if screen and (LAST.get(event.chat.id) != screen or await state.get_state() != asked):
+                    await drop(event.bot, event.chat.id, screen)
                 return result
             except (Denied, InputError) as e:
                 await s.rollback()

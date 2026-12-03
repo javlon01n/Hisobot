@@ -143,14 +143,10 @@ def make() -> Router:
         x = await get_shop(s, callback_data.shop)
         await state.set_state(New.pay)
         await state.update_data(shop=x.id)
-        # Yangi xabar: bosilgan menyu joyida qoladi, savol /start javobiga o'xshab ko'rinmaydi.
-        await c.message.answer(
-            f"💳 <b>Обуна тўлови</b>: {esc(x.name)}\n"
-            "Дўкон ботдан фойдалангани учун тўлаган суммани ёзинг. Масалан: <b>100000</b>\n\n"
-            "Санани бот ўзи ёзади, муддат 1 ойга узаяди.\n\n"
-            "Товар сотиш ёки олиш бу ерда ёзилмайди: /start → дўкон → Ҳамкорлар.",
-            reply_markup=kb([btn("Бекор қилиш", "oshop", x.id)]))
-        await c.answer()
+        await show(
+            c, f"💳 <b>Обуна тўлови</b>: {esc(x.name)}\n\n"
+            "Дўкон тўлаган суммани ёзинг. Масалан: <b>100000</b>",
+            kb([btn("Бекор қилиш", "oshop", x.id)]))
 
     @r.message(New.pay, F.text)
     async def save_pay(m: Message, s, user, state: FSMContext):
