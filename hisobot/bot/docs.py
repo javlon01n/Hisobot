@@ -24,7 +24,7 @@ from ..config import local, today
 from ..models import Kind, Member, Role
 from ..money import InputError, fmt_money, fmt_qty, fmt_som, parse_discount, parse_money, parse_qty
 from ..shops import registered
-from .ui import PAGE, Cb, btn, esc, kb, page_row, show
+from .ui import PAGE, Cb, amount as money_line, btn, esc, kb, page_row, show
 
 log = logging.getLogger(__name__)
 
@@ -43,8 +43,8 @@ class Draft(StatesGroup):
 
 
 def items_text(items) -> str:
-    return "\n".join(
-        f"{n}. {esc(i.name)}: {fmt_qty(i.qty, i.unit)} × {fmt_money(i.price)} = <b>{fmt_money(i.total)}</b>"
+    return "\n\n".join(
+        f"{n}. {esc(i.name)}\n{fmt_qty(i.qty, i.unit)} × {fmt_money(i.price)}\n<b>{fmt_som(i.total)}</b>"
         for n, i in enumerate(items, 1))
 
 
@@ -60,8 +60,8 @@ def doc_text(doc, shop_name: str, for_partner: bool) -> str:
         if len(doc.lines) > 20:
             out.append(f"... яна {len(doc.lines) - 20} та товар")
     if doc.discount:
-        out.append(f"Чегирма: {fmt_som(doc.discount)}")
-    out.append(f"Жами: <b>{fmt_som(doc.total)}</b>")
+        out.append(money_line(f"Чегирма: {fmt_som(doc.discount)}"))
+    out.append(money_line(f"Жами: {fmt_som(doc.total)}"))
     if doc.note:
         out.append(f"Изоҳ: {esc(doc.note)}")
     out.append(f"Ёзган: {esc(doc.author.name)}")
@@ -104,8 +104,8 @@ async def notify(bot, s, shop, doc, actor, event: str, old_effect: int = 0) -> b
         else:
             before = b - ledger.effect(doc) + old_effect
         targets.append((client, True, f"{event}\n\n{doc_text(doc, shop.name, True)}\n\n"
-                        f"Олдин: {ledger.balance_for_partner(before)}\n"
-                        f"Энди: <b>{ledger.balance_for_partner(b)}</b>",
+                        f"Олдин: {money_line(ledger.balance_for_partner(before))}\n\n"
+                        f"Энди: {money_line(ledger.balance_for_partner(b))}",
                         kb([btn("📥 PDF", "cdpdf", p.id, doc.id)],
                            [btn("📒 Менинг ҳисобим", "cl", id=p.id)])))
     if boss and boss.id != actor.id and (not client or boss.id != client.id):
@@ -138,20 +138,20 @@ async def draft(event, s, user, state: FSMContext) -> None:
     kind, items = Kind(d["kind"]), items_of(d)
     out = [f"📝 <b>{'Таҳрирлаш: ' if editing else ''}{D.SHOP_NAMES[kind]}</b>\n👤 {esc(p.name)}, {date.fromisoformat(d['day']):%d.%m.%Y}"]
     if kind in D.PAYMENTS:
-        out.append(f"Сумма: <b>{fmt_som(d['amount'])}</b>")
+        out.append(money_line(f"Сумма: {fmt_som(d['amount'])}"))
     elif items:
         sub, off, total = D.totals(items, d["discount"])
         out.append(items_text(items[-20:]))
         if off:
-            out.append(f"Оралиқ жами: {fmt_som(sub)}\nЧегирма: {fmt_som(off)}")
-        out.append(f"Жами: <b>{fmt_som(total)}</b>")
+            out.append(money_line(f"Оралиқ жами: {fmt_som(sub)}") + "\n" + money_line(f"Чегирма: {fmt_som(off)}"))
+        out.append(money_line(f"Жами: {fmt_som(total)}"))
     else:
         out.append("Товар қўшинг.")
     if d["note"]:
         out.append(f"Изоҳ: {esc(d['note'])}")
     rows = []
     if kind not in D.PAYMENTS:
-        rows.append([btn("➕ Товар", "dpick")])
+        rows.append([btn("➕ Яна товар қўшиш" if items else "➕ Товар қўшиш", "dpick")])
         if items:
             rows.append([btn("➖ Товарни олиб ташлаш", "ddel"), btn("🏷 Чегирма", "dask", arg="discount")])
     elif editing:
@@ -165,22 +165,25 @@ async def draft(event, s, user, state: FSMContext) -> None:
 
 
 async def pick(event, s, user, state: FSMContext, page: int = 0) -> None:
-    d, shop, m, _ = await load(s, user, state)
+    d, shop, m, partner = await load(s, user, state)
     all_ = await D.products(s, shop.id)
     rows = [[btn(f"{p.name} ({p.unit})", "dprod", id=p.id)] for p in all_[page * PAGE:(page + 1) * PAGE]]
     can_add = Perm.catalog in ROLE_PERMS[Role(m.role)]
-    text = "Товарни танланг:" if all_ else (
-        "Ҳали товар йўқ. Янгисини қўшинг." if can_add else "Ҳали товар йўқ. Админ қўшиши керак.")
-    await show(event, text, kb(
-        *rows, page_row("dpick", 0, page, len(all_)),
-        [btn("🆕 Янги товар", "dnewp")] if can_add else [], [btn("⬅️ Орқага", "dback")]))
+    await state.set_state(Draft.new_name)
+    if not all_ and not can_add:
+        text = "Ҳали товар йўқ. Админ қўшиши керак."
+    else:
+        text = "Товар <b>номини ёзинг</b>" + (" ёки рўйхатдан танланг." if all_ else ".") + "\nМасалан: Орқа сон лаҳм"
+    await show(event, f"<b>{D.SHOP_NAMES[Kind(d['kind'])]}</b>\n👤 {esc(partner.name)}\n\n"
+                      f"1️⃣ Қайси товар?\n{text}", kb(
+        *rows, page_row("dpick", 0, page, len(all_)), [btn("⬅️ Орқага", "dback")]))
 
 
 async def ask_qty(event, state: FSMContext, p) -> None:
     await state.update_data(product=p.id)
     await state.set_state(Draft.qty)
-    hint = " (граммда ҳам бўлади: 750 г)" if p.unit == "кг" else ""
-    await show(event, f"{esc(p.name)}: миқдорни ёзинг, {p.unit}{hint}", kb([btn("⬅️ Орқага", "dback")]))
+    hint = "\nГраммда ҳам бўлади: 750 г" if p.unit == "кг" else ""
+    await show(event, f"📦 <b>{esc(p.name)}</b>\n\n2️⃣ Қанча? ({p.unit})\nФақат сонни ёзинг. Масалан: 25,15{hint}", kb([btn("⬅️ Орқага", "dback")]))
 
 
 async def put(event, s, user, state: FSMContext, *, price=None, total=None) -> None:
@@ -212,8 +215,8 @@ def list_rows(docs, names, do: str, shop: int):
 
 def list_text(docs, names) -> str:
     # To'liq nomlar matnda, chunki uzun yozuv tugmaga sig'maydi.
-    return "\n\n" + "\n".join(
-        f"{n}. {'❌ ' if x.cancelled_at else ''}{x.doc_date:%d.%m} {names[Kind(x.kind)]}: {fmt_money(x.total)}"
+    return "\n\n" + "\n\n".join(
+        f"{n}. {'❌ ' if x.cancelled_at else ''}{x.doc_date:%d.%m} {names[Kind(x.kind)]}:\n<b>{fmt_money(x.total)}</b>"
         for n, x in enumerate(docs, 1))
 
 
@@ -230,35 +233,62 @@ def page_of(cb: Cb) -> int:
     return int(cb.arg) if re.fullmatch(r"[0-9]{1,6}", cb.arg) else 0
 
 
+TITLES = {"purchase": "📥 Кирим: товар олдим", "sale": "📤 Чиқим: товар сотдим",
+          "pay": "💵 Пул бердим ёки олдим", "ret": "↩️ Товар қайтариш"}
+WHOM = {"purchase": "Кимдан олдингиз?", "sale": "Кимга сотдингиз?", "pay": "Ким билан?", "ret": "Ким билан?"}
+
+
+async def choose_partner(event, s, user, shop_id: int, what: str, page: int = 0) -> None:
+    """Menyudan boshlangan yozuv: avval hamkor tanlanadi yoki shu yerda qo'shiladi."""
+    shop, m = await require_member(s, user, shop_id, Perm.write)
+    if what not in TITLES:
+        raise Denied("Бундай ҳужжат йўқ")
+    rows = [p for p, _ in await ledger.shop_balances(s, shop.id)]
+    nav = [btn(t, "go", shop.id, n, what) for t, n, ok in (
+        ("◀️", page - 1, page > 0), ("▶️", page + 1, (page + 1) * PAGE < len(rows))) if ok]
+    can_add = Perm.catalog in ROLE_PERMS[Role(m.role)]
+    hint = "" if rows else ("\n\nҲали ҳамкор йўқ. Янгисини қўшинг." if can_add
+                            else "\n\nҲали ҳамкор йўқ. Админ қўшиши керак.")
+    await show(event, f"<b>{TITLES[what]}</b>\n\n{WHOM[what]}{hint}", kb(
+        *[[btn(p.name, "dnew", shop.id, p.id, what)] for p in rows[page * PAGE:(page + 1) * PAGE]], nav,
+        [btn("➕ Янги ҳамкор", "pnew", shop.id, arg=what)] if can_add else [],
+        [btn("⬅️ Орқага", "sh", shop.id)]))
+
+
+async def begin(event, s, user, state: FSMContext, shop_id: int, partner_id: int, what: str) -> None:
+    shop, _ = await require_member(s, user, shop_id, Perm.write)
+    p = await shop_partner(s, shop.id, partner_id)
+    if what in ("pay", "ret"):
+        kinds = D.PAYMENTS if what == "pay" else (Kind.return_in, Kind.return_out)
+        await show(event, f"<b>{TITLES[what]}</b>\n👤 {esc(p.name)}", kb(
+            *[[btn(D.SHOP_NAMES[k], "dnew", shop.id, p.id, k)] for k in kinds],
+            [btn("⬅️ Орқага", "p", shop.id, p.id)]))
+        return
+    if what not in list(Kind):
+        raise Denied("Бундай ҳужжат йўқ")
+    kind = Kind(what)
+    await state.set_data({
+        "shop": shop.id, "partner": p.id, "kind": kind.value, "key": uuid4().hex, "items": [],
+        "amount": 0, "discount": "", "note": "", "day": today().isoformat()})
+    if kind in D.PAYMENTS:
+        await state.set_state(Draft.amount)
+        await show(event, f"<b>{D.SHOP_NAMES[kind]}</b>\n👤 {esc(p.name)}\n\nСуммани ёзинг. Масалан: 100000",
+                   kb([btn("Бекор қилиш", "p", shop.id, p.id)]))
+    else:
+        await pick(event, s, user, state)
+
+
 def make() -> Router:
     r = Router()
 
+    @r.callback_query(Cb.filter(F.do == "go"))
+    async def whom(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        await state.clear()
+        await choose_partner(c, s, user, callback_data.shop, callback_data.arg, callback_data.id)
+
     @r.callback_query(Cb.filter(F.do == "dnew"))
     async def new(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
-        shop, _ = await require_member(s, user, callback_data.shop, Perm.write)
-        p = await shop_partner(s, shop.id, callback_data.id)
-        if callback_data.arg in ("pay", "ret"):
-            kinds = D.PAYMENTS if callback_data.arg == "pay" else (Kind.return_in, Kind.return_out)
-            await show(c, f"👤 {esc(p.name)}", kb(
-                *[[btn(D.SHOP_NAMES[k], "dnew", shop.id, p.id, k)] for k in kinds],
-                [btn("⬅️ Орқага", "p", shop.id, p.id)]))
-            return
-        if callback_data.arg not in list(Kind):
-            raise Denied("Бундай ҳужжат йўқ")
-        kind = Kind(callback_data.arg)
-        await state.set_data({
-            "shop": shop.id, "partner": p.id, "kind": kind.value, "key": uuid4().hex, "items": [],
-            "amount": 0, "discount": "", "note": "", "day": today().isoformat()})
-        if kind in D.PAYMENTS:
-            await state.set_state(Draft.amount)
-            await show(c, f"<b>{D.SHOP_NAMES[kind]}</b>\n👤 {esc(p.name)}\n\nСуммани ёзинг:",
-                       kb([btn("Бекор қилиш", "p", shop.id, p.id)]))
-        else:
-            await pick_first(c, s, user, state)
-
-    async def pick_first(c, s, user, state):
-        await state.set_state(Draft.edit)
-        await pick(c, s, user, state)
+        await begin(c, s, user, state, callback_data.shop, callback_data.id, callback_data.arg)
 
     @r.message(Draft.amount, F.text)
     async def amount(m: Message, s, user, state: FSMContext):
@@ -284,7 +314,7 @@ def make() -> Router:
     async def choose_delete(c: CallbackQuery, state: FSMContext):
         items = (await state.get_data())["items"]
         await show(c, "Қайси товар олиб ташлансин?\n\n" + "\n".join(
-            f"{n}. {esc(i['name'][:45])}: {fmt_money(i['total'])}" for n, i in enumerate(items, 1)), kb(
+            f"{n}. {esc(i['name'][:45])}\n<b>{fmt_money(i['total'])}</b>" for n, i in enumerate(items, 1)), kb(
             *[[btn(f"{n}. {i['name']}", "dpop", arg=f"{n - 1}-{len(items)}")]
               for n, i in enumerate(items, 1)], [btn("⬅️ Орқага", "dback")]))
 
@@ -313,10 +343,19 @@ def make() -> Router:
         await show(c, "Товар номини ёзинг:", kb([btn("⬅️ Орқага", "dback")]))
 
     @r.message(Draft.new_name, F.text)
-    async def product_name(m: Message, state: FSMContext):
-        await state.update_data(new_name=D.clean_name(m.text, 60))
+    async def product_name(m: Message, s, user, state: FSMContext):
+        d, shop, _, _ = await load(s, user, state)
+        name = D.clean_name(m.text, 60)
+        # Ro'yxatda bor nom yozilsa, o'sha tovar olinadi.
+        for p in await D.products(s, shop.id):
+            if p.name.casefold() == name.casefold():
+                await ask_qty(m, state, p)
+                return
+        await require_member(s, user, d["shop"], Perm.catalog)
+        await state.update_data(new_name=name)
         await state.set_state(Draft.new_unit)
-        await show(m, "Ўлчов бирлиги:", kb([btn(u, "dunit", arg=u) for u in D.UNITS]))
+        await show(m, f"🆕 Янги товар: <b>{esc(name)}</b>\n\nНимада ўлчанади?",
+                   kb([btn(u, "dunit", arg=u) for u in D.UNITS], [btn("⬅️ Орқага", "dpick")]))
 
     @in_draft(Draft.new_unit, Cb.filter(F.do == "dunit"))
     async def product_unit(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
@@ -336,7 +375,7 @@ def make() -> Router:
         await state.set_state(Draft.price)
         last = await D.last_price(s, partner, p.id, Kind(d["kind"]))
         await show(
-            m, f"{esc(p.name)}, {fmt_qty(q, p.unit)}\n1 {p.unit} нархини ёзинг:", kb(
+            m, f"📦 <b>{esc(p.name)}</b>, {fmt_qty(q, p.unit)}\n\n3️⃣ 1 {p.unit} нархи қанча?\nМасалан: 145000", kb(
                 [btn(f"Охирги нарх: {fmt_som(last)}", "dlast", arg=str(last))] if last else [],
                 [btn("Жами суммани ёзаман", "dtotal")], [btn("⬅️ Орқага", "dback")]))
 
@@ -418,8 +457,8 @@ def make() -> Router:
         sent = created and await notify(c.bot, s, shop, doc, user, "🔔 Янги ҳужжат")
         tail = "\n\n📨 Ҳамкорга хабар юборилди" if sent else ""
         await show(c, f"✅ Сақланди\n\n{doc_text(doc, shop.name, False)}\n\n"
-                   f"<b>{ledger.balance_for_shop(b)}</b>{tail}",
-                   kb([btn("👤 Ҳамкор панели", "p", shop.id, p.id)]))
+                   f"{money_line(ledger.balance_for_shop(b))}{tail}",
+                   kb([btn("🏠 Бош саҳифа", "sh", shop.id)], [btn("👤 Ҳамкор ҳисоби", "p", shop.id, p.id)]))
 
     # --- ko'rish va bekor qilish ---
     @r.callback_query(Cb.filter(F.do == "dl"))
@@ -457,7 +496,7 @@ def make() -> Router:
     async def confirm(c: CallbackQuery, callback_data: Cb, s, user):
         shop, _ = await require_member(s, user, callback_data.shop, Perm.write)
         doc = await shop_document(s, shop.id, callback_data.id)
-        await show(c, f"{doc.number} ({fmt_som(doc.total)}) бекор қилинсинми? Ҳужжат тарихда қолади.", kb(
+        await show(c, f"{doc.number} бекор қилинсинми?\n\n<b>{fmt_som(doc.total)}</b>\n\nҲужжат тарихда қолади.", kb(
             [btn("Ҳа, бекор қилинсин", "dcan2", shop.id, doc.id)], [btn("Йўқ", "d", shop.id, doc.id)]))
 
     @r.callback_query(Cb.filter(F.do == "dcan2"))
