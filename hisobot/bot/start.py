@@ -8,6 +8,7 @@ from ..access import memberships, partnerships, require_partner
 from ..models import Role
 from ..money import InputError
 from ..shops import ROLE_NAMES
+from .docs import Draft
 from .phone import is_own, not_in_step, verify_own
 from .owner import panel as owner_panel
 from .shop import panel as shop_panel
@@ -58,6 +59,13 @@ def make() -> Router:
 
     @r.message(CommandStart())
     async def start(m: Message, s, user, is_owner, state: FSMContext):
+        d = await state.get_data()
+        if d.get("items") and not d.get("doc"):
+            # Yozilgan tovarlar /start bosilgani uchun yo'qolib qolmasin.
+            await state.set_state(Draft.edit)
+            await show(m, f"📝 Сақланмаган ёзув бор: {len(d['items'])} та товар.", kb(
+                [btn("▶️ Давом эттириш", "dback")], [btn("🗑 Ташлаб, менюга ўтиш", "home")]))
+            return
         await state.clear()
         await home(m, s, user, is_owner)
 

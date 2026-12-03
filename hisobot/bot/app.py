@@ -2,6 +2,7 @@ import logging
 
 from aiogram import BaseMiddleware, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
+from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy import select
@@ -64,12 +65,21 @@ async def _tell(event, text: str) -> None:
         log.warning("Xato matni yuborilmadi")
 
 
-async def _stale(c: CallbackQuery) -> None:
-    await c.answer("Бу тугма эскирган. /start босинг.", show_alert=True)
+async def _stale(c: CallbackQuery, s, user, is_owner, state: FSMContext) -> None:
+    await c.answer("Бу тугма эскирган.", show_alert=True)
+    if await state.get_state():
+        return  # boshlangan yozuv yo'qolmasin
+    await start.home(c.message, s, user, is_owner)
 
 
-async def _unknown(m: Message) -> None:
-    await m.answer("Тушунмадим. Бош саҳифа учун /start босинг.")
+async def _unknown(m: Message, s, user, is_owner, state: FSMContext) -> None:
+    if m.text and await docs.offer(m, s, user, state, m.text):
+        return
+    if await state.get_state():
+        await m.answer("Тушунмадим. Юқоридаги саволга жавоб ёзинг ёки /start босинг.")
+        return
+    await m.answer("Тушунмадим. Бош саҳифа: /start\nСавдони шундай ёзинг: Гўшт 2 кг 145000")
+    await start.home(m, s, user, is_owner)
 
 
 def build(sessions, owner_ids) -> Dispatcher:
