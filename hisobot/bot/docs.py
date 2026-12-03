@@ -187,6 +187,8 @@ async def draft(event, s, user, state: FSMContext) -> None:
         rows.append([btn("💾 Сақлаш", "dsave")])
     if kind not in D.PAYMENTS:
         rows.append([btn("➕ Яна товар қўшиш" if items else "➕ Товар қўшиш", "dpick")])
+        if items and kind == Kind.purchase and items[-1].qty != 1000 and items[-1].total != items[-1].price:
+            rows.append([btn(f"🔁 {fmt_money(items[-1].price)} ҳаммасининг нархи", "dtot", arg=str(len(items)))])
         if items:
             rows.append([btn("➖ Товарни олиб ташлаш", "ddel"), btn("🏷 Чегирма", "dask", arg="discount")])
     else:
@@ -421,6 +423,10 @@ async def after_save(event, s, shop, doc, balance: int, tail: str) -> None:
                 [btn("✏️ Бир қисмини", "dpart", shop.id, doc.id)],
                 [btn("📒 Йўқ, қарзга", "buy" if kind == Kind.purchase else "sh", shop.id)]]
     p, invite = doc.partner, []
+    lots = []
+    if kind == Kind.purchase:
+        tail += "\n\n🧺 Янги партия очилди: сотилгани ва фойдаси «Партиялар»да кўринади."
+        lots = [btn(f"🧺 Партия: {x.name}", "lot", shop.id, doc.id, str(x.product_id)) for x in doc.lines[:3]]
     if p.phone and not await registered(s, p.phone):
         tail += "\n\n📭 Ҳамкор ҳали ботга кирмаган, хабар бормади. Унга ҳавола юборинг."
         me = await event.bot.me()
@@ -431,7 +437,7 @@ async def after_save(event, s, shop, doc, balance: int, tail: str) -> None:
     side = SECTION[what]
     await show(event, f"✅ <b>Сақланди</b>\n\n{doc_text(doc, shop.name, False)}\n\n"
                       f"{money_line(ledger.balance_for_shop(balance))}{tail}{ask}",
-               kb(*rows, invite, [btn(f"➕ Яна: {TITLES[what][2:].strip()}", "go", shop.id, arg=what)] if not rows else [],
+               kb(*rows, invite, *[[x] for x in lots], [btn(f"➕ Яна: {TITLES[what][2:].strip()}", "go", shop.id, arg=what)] if not rows else [],
                   [btn("📥 PDF", "dpdf", shop.id, doc.id)] if not rows else [],
                   [btn("👤 Ҳамкор ҳисоби", "p", shop.id, doc.partner_id)],
                   [home_btn(shop.id, side)]))
@@ -599,6 +605,21 @@ def make() -> Router:
             f"{n}. {esc(i['name'][:45])}\n<b>{fmt_money(i['total'])}</b>" for n, i in enumerate(items, 1)), kb(
             *[[btn(f"{n}. {i['name']}", "dpop", arg=f"{n - 1}-{len(items)}")]
               for n, i in enumerate(items, 1)], [btn("⬅️ Орқага", "dback")]))
+
+    @in_draft(StateFilter(Draft), Cb.filter(F.do == "dtot"))
+    async def as_total(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        """«10 қоп ун 6 000 000»: yozilgan summa bir qopniki emas, hammasiniki."""
+        d = await state.get_data()
+        items = list(d["items"])
+        if callback_data.arg != str(len(items)) or not items:
+            raise InputError("Рўйхат ўзгарган, қайта танланг")
+        x = D.Item(**items[-1])
+        x.total, x.price = x.price, D.price_from_total(x.price, x.qty)
+        if x.price <= 0:
+            raise InputError("Сумма жуда кичик")
+        items[-1] = asdict(x)
+        await state.update_data(items=items, discount="")
+        await draft(c, s, user, state)
 
     @in_draft(StateFilter(Draft), Cb.filter((F.do == "dpop") & F.arg.regexp(r"^[0-9]{1,3}-[0-9]{1,3}$")))
     async def pop(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):

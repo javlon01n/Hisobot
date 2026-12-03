@@ -9,7 +9,7 @@ UNIT_WORDS = {
     "г": "г", "гр": "г", "грамм": "г", "g": "г", "gr": "г", "gramm": "г",
     "т": "т", "тонна": "т", "tonna": "т",
     "дона": "дона", "dona": "дона", "та": "дона", "ta": "дона", "шт": "дона",
-    "литр": "литр", "litr": "литр", "л": "литр", "l": "литр", "қоп": "қоп", "qop": "қоп",
+    "литр": "литр", "litr": "литр", "л": "литр", "l": "литр", "қоп": "қоп", "qop": "қоп", "қоб": "қоп", "qob": "қоп",
 }
 _UNITS = "|".join(sorted(UNIT_WORDS, key=len, reverse=True))
 _NUM = r"\d+(?:[.,]\d+)?"
@@ -26,11 +26,13 @@ class Entry:
     unit: str | None
     price: int
     is_total: bool  # summa bir birlikniki emas, jami
+    counted: bool = False  # sanab yozilgan, birligi aytilmagan
 
 
 def _clean(text: str) -> str:
     s = re.sub(r"[‘’ʻʼ`]", "'", text.strip())
     s = re.sub(r"(?<=\d)(?=(?:сўм|сум|so'm|som|sum)\b)", " ", s, flags=re.I)
+    s = re.sub(r"(?<=\d)\. +(?=\d{3}(?!\d))", ".", s)  # «6. 000.000»
     return re.sub(r"\s+", " ", s)
 
 
@@ -43,6 +45,7 @@ def parse_line(text: str) -> Entry | None:
     for pattern in (
         rf"(?P<name>.+?)[ ,:-]+(?P<qty>{_NUM}) ?(?P<unit>{_UNITS})[ ,:-]+(?P<price>{_MONEY})",
         rf"(?P<qty>{_NUM}) ?(?P<unit>{_UNITS}) (?P<name>.*?[^\W\d].*?) (?P<price>{_MONEY})",
+        rf"(?P<count>{_NUM}) (?P<name>[^\W\d].*?) (?P<price>{_MONEY})",
         rf"(?P<name>(?:.* )?\S*[^\W\d]\S*) (?P<price>{_MONEY})",
         rf"(?P<name>(?:.* )?\S*[^\W\d]\S*) (?P<qty>{_NUM}) (?P<price>{_MONEY})",
     ):
@@ -51,6 +54,10 @@ def parse_line(text: str) -> Entry | None:
             continue
         g = m.groupdict()
         unit = UNIT_WORDS[g["unit"].lower()] if g.get("unit") else None
+        if g.get("count"):  # «1 қўй 6 000 000»: birligi yo'q, sanaladigan tovar
+            if re.search(r"\d", g["name"]):
+                continue
+            return Entry(g["name"].strip(" ,.;:-"), g["count"], None, parse_money(g["price"]), is_total, True)
         if not g.get("qty") and len(re.findall(r" \d{3}", g["price"])) > 1:
             raise InputError("Аниқ эмас. Миқдорни бирлиги билан ёзинг: Гўшт 2 кг 145000")
         return Entry(g["name"].strip(" ,.;:-"), g.get("qty"), unit, parse_money(g["price"]), is_total)
@@ -66,6 +73,8 @@ def qty_for(entry: Entry, unit: str) -> int:
 
 def unit_for_new(entry: Entry) -> str:
     """Yangi tovarning birligi: yozilgani yoki kg."""
+    if entry.counted:
+        return "дона"
     return {"г": "кг", "т": "кг", None: "кг"}.get(entry.unit, entry.unit)
 
 

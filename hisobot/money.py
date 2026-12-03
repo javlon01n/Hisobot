@@ -42,7 +42,7 @@ def _to_int(value: Decimal, scale: int, error: str) -> int:
 
 def parse_money(text: str, *, allow_zero: bool = False) -> int:
     """'128 000', '128.000', '128000,50', '128 минг', '2,5 млн' -> tiyin."""
-    s = text.lower().strip()
+    s = re.sub(r"(?<=\d)\. +(?=\d{3}(?!\d))", ".", text.lower().strip())  # «6. 000.000»
     s = re.sub(r"\s*(сўм|сум|so'm|so‘m|som)\.?$", "", s)
     mult = 1
     m = re.search(r"\s*(минг|ming|млн|mln)\.?$", s)

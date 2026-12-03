@@ -1,8 +1,10 @@
-"""Sof foyda va tovar qoldig'i.
+"""Partiyalar, sof foyda va tovar qoldig'i.
 
-Saqlanmaydi: har safar hujjatlardan sana tartibida qayta hisoblanadi, shuning uchun tahrir va bekor
-qilish darrov aks etadi. Tannarx - o'rtacha xarid narxi. Maydalab sotiladigan tovar (lahm) butun olingan
-tovarga (mol) bog'lanadi yoki tannarxi qo'lda yoziladi. Tannarxi noma'lum sotuv foydaga qo'shilmaydi.
+Har bir xarid (masalan 1 qo'y yoki 10 qop un) - alohida partiya. Sotuv eng eski ochiq partiyadan ketadi.
+- O'lchovi bir xil bo'lsa (kg olib kg sotilsa), tannarx partiyaning bir birlik narxidan.
+- O'lchovi har xil bo'lsa (1 dona qo'y olib kg sotilsa), sotuv avval partiya pulini qoplaydi, ortgani foyda.
+Partiya yopilganda qoplanmay qolgan pul zarar (chiqindi) bo'lib yoziladi.
+Hech narsa saqlanmaydi, har safar hujjatlardan qayta hisoblanadi. Tannarxi noma'lum sotuv foydaga qo'shilmaydi.
 """
 from dataclasses import dataclass, field
 from datetime import date
@@ -11,40 +13,48 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .access import Denied
+from .config import local
 from .documents import product
-from .models import Document, Kind, Line, Product, ProductCost, Shop, User
-from .money import InputError, fmt_som
+from .models import Document, Kind, Line, LotClose, Product, ProductCost, Shop, User
+from .money import fmt_som
 from .shops import audit, lock_shop
 
 GOODS = (Kind.purchase, Kind.sale, Kind.return_in, Kind.return_out)
 
 
 @dataclass
-class Pool:
-    """Bitta tovarning ombordagi miqdori va qiymati."""
-    qty: int = 0
-    value: int = 0
-    rate: tuple[int, int] | None = None  # oxirgi o'rtacha narx: summa, miqdor
+class Lot:
+    doc_id: int
+    product_id: int
+    unit: str
+    day: date
+    qty: int
+    cost: int
+    left_qty: int
+    left_cost: int  # hali sotuv bilan qoplanmagan puli
+    sold: int = 0
+    written: int = 0  # yopilganda zarar yozilgan qismi
+    parts: dict[int, list[int]] = field(default_factory=dict)  # tovar -> [miqdor, summa]
+    closed: bool = False  # qo'lda yopilgan
+    by_weight: bool = True  # hamma sotuvi o'z o'lchovida
 
-    def cost(self, qty: int) -> int | None:
-        if not self.rate:
-            return None
-        value, q = self.rate
-        return (value * qty * 2 + q) // (q * 2)
+    @property
+    def open(self) -> bool:
+        return not self.closed and not (self.by_weight and self.left_qty <= 0)
 
-    def put(self, qty: int, value: int) -> None:
-        if self.qty <= 0:  # minusga sotilgan: yangi narxdan boshlanadi
-            self.qty += qty
-            self.value = value * self.qty // qty if self.qty > 0 else 0
-            self.rate = (value, qty)
-        else:
-            self.qty += qty
-            self.value += value
-            self.rate = (self.value, self.qty)
+    @property
+    def profit(self) -> int:
+        """Partiyaning hozirgi natijasi: sotilgani minus olingani."""
+        return self.sold - self.cost
 
-    def take(self, qty: int, value: int) -> None:
-        self.qty -= qty
-        self.value = max(self.value - value, 0) if self.qty > 0 else 0
+    def note(self, pid: int, qty: int, revenue: int) -> None:
+        self.sold += revenue
+        part = self.parts.setdefault(pid, [0, 0])
+        part[0] += qty
+        part[1] += revenue
+
+    def share(self, qty: int) -> int:
+        return self.left_cost if qty >= self.left_qty else self.left_cost * qty // self.left_qty
 
 
 @dataclass
@@ -84,18 +94,24 @@ class Book:
     products: dict[int, Product]
     sources: dict[int, int]
     manual: dict[int, int]
-    pools: dict[int, Pool] = field(default_factory=dict)
+    lots: list[Lot] = field(default_factory=list)
     sold: list[Sold] = field(default_factory=list)
+    waiting: list[Sold] = field(default_factory=list)  # partiyasi hali yozilmagan sotuvlar
 
     def root(self, pid: int) -> int:
         return self.sources.get(pid, pid)
 
-    def unit_cost(self, pid: int, qty: int = 1000) -> int | None:
-        for x in (pid, self.root(pid)):
-            if x in self.manual:
-                return (self.manual[x] * qty * 2 + 1000) // 2000
-        pool = self.pools.get(self.root(pid))
-        return pool.cost(qty) if pool else None
+    def lots_of(self, pid: int, only_open: bool = True) -> list[Lot]:
+        return [x for x in self.lots if x.product_id == self.root(pid) and (x.open or not only_open)]
+
+    def unit_cost(self, pid: int) -> int | None:
+        """Keyingi sotiladigan 1 birlik tannarxi. O'lchovi har xil partiyada birlik narxi bo'lmaydi."""
+        if pid in self.manual:
+            return self.manual[pid]
+        for x in self.lots_of(pid):
+            if x.unit == self.products[pid].unit and x.left_qty > 0:
+                return x.left_cost * 1000 // x.left_qty
+        return None
 
     def total(self, start: date | None = None, end: date | None = None, doc_id: int | None = None) -> Total:
         t = Total()
@@ -113,49 +129,140 @@ class Book:
             out.setdefault(x.product_id, Total()).add(x)
         return sorted(((self.products[k], v) for k, v in out.items()), key=lambda r: -r[1].profit)
 
+    def sale(self, x: Sold) -> None:
+        if x.product_id in self.manual:
+            x.cost = (self.manual[x.product_id] * x.qty * 2 + 1000) // 2000
+            self.sold.append(x)
+            return
+        lots = self.lots_of(x.product_id)
+        if not lots:
+            self.waiting.append(x)
+            return
+        lot = lots[0]
+        if lot.unit != self.products[x.product_id].unit:
+            lot.by_weight = False
+            x.cost = min(x.revenue, lot.left_cost)
+            lot.left_cost -= x.cost
+            lot.note(x.product_id, x.qty, x.revenue)
+            self.sold.append(x)
+            return
+        q = min(x.qty, lot.left_qty) if lot.left_qty > 0 else x.qty
+        part = Sold(x.doc_id, x.day, x.product_id, q, x.revenue * q // x.qty, lot.share(q))
+        lot.left_cost -= part.cost
+        lot.left_qty -= q
+        lot.note(x.product_id, q, part.revenue)
+        self.sold.append(part)
+        if x.qty > q:  # partiya tugadi, qolgani keyingisidan
+            self.sale(Sold(x.doc_id, x.day, x.product_id, x.qty - q, x.revenue - part.revenue, None))
+
+    def buy(self, lot: Lot) -> None:
+        self.lots.append(lot)
+        mine = [x for x in self.waiting if self.root(x.product_id) == lot.product_id]
+        self.waiting = [x for x in self.waiting if self.root(x.product_id) != lot.product_id]
+        for x in mine:  # xariddan oldin yozilgan sotuvlar
+            self.sale(x)
+
+    def customer_return(self, x: Sold) -> None:
+        """Mijoz qaytardi: `x` da miqdor va summa musbat keladi, sotuvga teskari yoziladi."""
+        cost = None
+        lots = self.lots_of(x.product_id) or self.lots_of(x.product_id, False)[-1:]
+        if x.product_id in self.manual:
+            cost = (self.manual[x.product_id] * x.qty * 2 + 1000) // 2000
+        elif lots:
+            lot, cost = lots[0], 0
+            if not lot.closed:
+                if lot.unit == self.products[x.product_id].unit:
+                    cost = lot.cost * x.qty // lot.qty
+                    lot.left_qty += x.qty
+                else:
+                    cost = min(x.revenue, lot.cost - lot.left_cost)
+                lot.left_cost += cost
+            lot.note(x.product_id, -x.qty, -x.revenue)
+        self.sold.append(Sold(x.doc_id, x.day, x.product_id, -x.qty, -x.revenue, None if cost is None else -cost))
+
+    def supplier_return(self, pid: int, qty: int, value: int) -> None:
+        for lot in reversed(self.lots_of(pid)):
+            q = min(qty, max(lot.left_qty, 0))
+            v = min(value, lot.left_cost)
+            lot.qty, lot.left_qty = lot.qty - q, lot.left_qty - q
+            lot.cost, lot.left_cost = lot.cost - v, lot.left_cost - v
+            qty, value = qty - q, value - v
+
+    def close(self, doc_id: int, pid: int, day: date) -> None:
+        for lot in self.lots:
+            if (lot.doc_id, lot.product_id) == (doc_id, pid) and not lot.closed:
+                lot.closed = True
+                if lot.left_cost:
+                    lot.written = lot.left_cost
+                    self.sold.append(Sold(0, day, pid, 0, 0, lot.left_cost))
+
 
 async def book(s: AsyncSession, shop_id: int) -> Book:
     goods = {p.id: p for p in await s.scalars(select(Product).where(Product.shop_id == shop_id))}
-    rules = list(await s.scalars(select(ProductCost).where(ProductCost.product_id.in_(
-        select(Product.id).where(Product.shop_id == shop_id)))))
+    mine = select(Product.id).where(Product.shop_id == shop_id)
+    rules = list(await s.scalars(select(ProductCost).where(ProductCost.product_id.in_(mine))))
+    closes = list(await s.scalars(select(LotClose).where(LotClose.product_id.in_(mine))))
     b = Book(goods, {r.product_id: r.source_id for r in rules if r.source_id},
              {r.product_id: r.price for r in rules if r.price is not None})
     rows = (await s.execute(
-        select(Document.id, Document.kind, Document.doc_date, Document.total, Line.product_id, Line.qty, Line.total)
+        select(Document.id, Document.kind, Document.doc_date, Document.created_at, Document.total,
+               Line.product_id, Line.qty, Line.total)
         .join(Line, Line.document_id == Document.id)
         .where(Document.shop_id == shop_id, Document.cancelled_at.is_(None), Document.kind.in_(GOODS))
-        .order_by(Document.doc_date, Document.id, Line.id))).all()
+        .order_by(Document.id, Line.id))).all()
     subs: dict[int, int] = {}
     for doc, *_, total in rows:
         subs[doc] = subs.get(doc, 0) + total
-    lines, run = [], {}
-    for doc, kind, day, doc_total, pid, qty, total in rows:
+    events, run, lots = [], {}, {}
+    for doc, kind, day, at, doc_total, pid, qty, total in rows:
         # Chegirma qatorlarga bo'linadi, tiyinigacha yo'qolmaydi.
         before = run.get(doc, 0)
         run[doc] = before + total
         net = run[doc] * doc_total // subs[doc] - before * doc_total // subs[doc]
-        lines.append((doc, Kind(kind), day, pid, qty, net))
-    for _, kind, _, pid, qty, net in lines:  # xariddan oldin sotilgan bo'lsa, birinchi xarid narxi olinadi
-        pool = b.pools.setdefault(b.root(pid), Pool())
-        if kind == Kind.purchase and not pool.rate:
-            pool.rate = (net, qty)
-    for doc, kind, day, pid, qty, net in lines:
-        pool = b.pools[b.root(pid)]
-        cost = b.unit_cost(pid, qty)
-        if kind == Kind.purchase:
-            pool.put(qty, net)
-        elif kind == Kind.return_out:
-            pool.take(qty, net)
-        elif kind == Kind.sale:
-            b.sold.append(Sold(doc, day, pid, qty, net, cost))
-            pool.take(qty, pool.cost(qty) or 0)
+        if Kind(kind) == Kind.purchase:
+            lot = lots.get((doc, pid))
+            if lot:  # bir hujjatda shu tovar ikki qatorda
+                lot.qty, lot.left_qty = lot.qty + qty, lot.left_qty + qty
+                lot.cost, lot.left_cost = lot.cost + net, lot.left_cost + net
+                continue
+            lots[doc, pid] = lot = Lot(doc, pid, goods[pid].unit, day, qty, net, qty, net)
+            events.append((day, at, b.buy, (lot,)))
+        elif Kind(kind) == Kind.sale:
+            events.append((day, at, b.sale, (Sold(doc, day, pid, qty, net, None),)))
+        elif Kind(kind) == Kind.return_in:
+            events.append((day, at, b.customer_return, (Sold(doc, day, pid, qty, net, None),)))
         else:
-            b.sold.append(Sold(doc, day, pid, -qty, -net, None if cost is None else -cost))
-            if pool.rate:
-                pool.put(qty, pool.cost(qty))
-            else:
-                pool.qty += qty
+            events.append((day, at, b.supplier_return, (pid, qty, net)))
+    for c in closes:
+        day = local(c.at).date()
+        events.append((day, c.at, b.close, (c.document_id, c.product_id, day)))
+    for _, _, act, args in sorted(events, key=lambda e: e[:2]):
+        act(*args)
+    b.sold += b.waiting
     return b
+
+
+async def find_lot(s: AsyncSession, shop_id: int, doc_id: int, pid: int) -> tuple[Book, Lot]:
+    b = await book(s, shop_id)
+    for lot in b.lots:
+        if (lot.doc_id, lot.product_id) == (doc_id, pid):
+            return b, lot
+    raise Denied("Партия топилмади")
+
+
+async def set_closed(s: AsyncSession, user: User, shop: Shop, doc_id: int, pid: int, closed: bool) -> None:
+    await lock_shop(s, shop.id)
+    b, lot = await find_lot(s, shop.id, doc_id, pid)
+    old = await s.get(LotClose, (doc_id, pid))
+    if closed and not old:
+        s.add(LotClose(document_id=doc_id, product_id=pid))
+    elif not closed and old:
+        await s.delete(old)
+    else:
+        return
+    audit(s, shop.id, user, f"Партия {'ёпилди' if closed else 'қайта очилди'}: {b.products[pid].name}, "
+          f"олинди {fmt_som(lot.cost)}, сотилди {fmt_som(lot.sold)}")
+    await s.flush()
 
 
 async def set_cost(s: AsyncSession, user: User, shop: Shop, pid: int, price: int | None = None,
@@ -169,8 +276,6 @@ async def set_cost(s: AsyncSession, user: User, shop: Shop, pid: int, price: int
         rules = (await book(s, shop.id)).sources
         if src.id == p.id or src.id in rules or p.id in rules.values():
             raise Denied("Бу товарни танлаб бўлмайди")
-        if src.unit != p.unit:
-            raise InputError(f"Ўлчови бир хил бўлсин: {p.unit}")
         text = f"«{src.name}» харидидан"
     elif price is not None:
         text = f"қўлда, {fmt_som(price)}"

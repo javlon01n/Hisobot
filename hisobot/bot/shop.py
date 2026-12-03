@@ -86,6 +86,7 @@ async def panel(event, s, user, shop_id: int, side: str = sides.CUSTOMER) -> Non
         [btn("📈 Харид ҳисоботи" if buy else "📈 Сотув ҳисоботи", "rep", shop.id, 2 if buy else 1, "month")]
         if Perm.reports in perms else [],
         [btn("💹 Соф фойда", "prof", shop.id, arg="month")] if Perm.reports in perms and not buy else [],
+        [btn("🧺 Партиялар", "lots", shop.id)] if Perm.reports in perms else [],
         [btn("📦 Товарлар: қолдиқ ва таннарх", "stock", shop.id)] if Perm.reports in perms else [],
         *([[btn("🏠 Сотув, бош саҳифа", "sh", shop.id)]] if buy else [
             [btn("📥 Харид бўлими", "buy", shop.id)],

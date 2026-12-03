@@ -1,4 +1,4 @@
-"""Sof foyda: o'rtacha tannarx, maydalab sotish, qaytarish, chegirma, huquq."""
+"""Sof foyda: partiyalar, maydalab sotish, qaytarish, chegirma, huquq."""
 from sqlalchemy import select
 
 from hisobot import profit as P
@@ -8,19 +8,6 @@ from test_bot import CLIENT, HELPER, MAIN, STRANGER, t  # noqa: F401
 from test_docs import add_helper, ready
 from test_reports import pdf_text
 from test_seller import shop_of
-
-
-def test_pool():
-    p = P.Pool()
-    p.put(10_000, 1000)
-    p.put(10_000, 3000)
-    assert p.cost(5_000) == 1000
-    p.take(5_000, 1000)
-    assert (p.qty, p.value) == (15_000, 3000) and p.cost(1_000) == 200
-    p.take(20_000, 4000)  # ombordagidan ko'p sotildi
-    assert p.qty == -5_000 and p.cost(1_000) == 200
-    p.put(10_000, 5000)  # yangi partiya yangi narxdan boshlanadi
-    assert (p.qty, p.value) == (5_000, 2500) and p.cost(1_000) == 500
 
 
 async def deal(t, shop, what, name, *lines):
@@ -42,21 +29,21 @@ async def prod(t, name):
     return await t.scalar(select(Product.id).where(Product.name == name))
 
 
-async def test_average_cost_and_profit(t):
+async def test_lot_cost_and_profit(t):
     shop = await shop_of(t)
     await deal(t, shop, "purchase", "Фермер", "Гўшт 10 кг 80 000")
     await deal(t, shop, "purchase", "Фермер", "Гўшт 10 кг 100 000")
     await deal(t, shop, "sale", "Али", "Гўшт 5 кг 120 000")
-    assert await gain(t, shop) == (600_000, 450_000, 150_000, 0)
+    assert await gain(t, shop) == (600_000, 400_000, 200_000, 0)
     doc = await t.scalar(select(Document.id).where(Document.kind == Kind.sale))
-    assert "Соф фойда: <b>150 000 сўм" in await t.press(MAIN, "d", shop, doc)
-    assert "Соф фойда: <b>150 000" in await t.press(MAIN, "sh", shop)
+    assert "Соф фойда: <b>200 000 сўм" in await t.press(MAIN, "d", shop, doc)
+    assert "Соф фойда: <b>200 000" in await t.press(MAIN, "sh", shop)
     out = await t.press(MAIN, "prof", shop, arg="day")
-    assert "600 000 сўм − 450 000 сўм" in out and "150 000" in out
+    assert "600 000 сўм − 400 000 сўм" in out and "200 000" in out
     assert "Қолдиқ: <b>15 кг" in await t.press(MAIN, "stock", shop)
     await t.press(MAIN, "profp", shop, arg="day")
     text = pdf_text(t)
-    assert "Соф фойда ҳисоботи" in text and "150 000" in text
+    assert "Соф фойда ҳисоботи" in text and "200 000" in text
     await t.press(MAIN, "profx", shop, arg="day")
     assert "Қайси кундан?" in await t.press(MAIN, "prof", shop, arg="own")
     # Bekor qilinsa, foyda ham, qoldiq ham qaytadi.
@@ -126,3 +113,68 @@ async def test_profit_is_private(t):
         for do, i, arg in (("prof", 0, "day"), ("profp", 0, "day"), ("stock", 0, ""), ("prod", product, ""),
                            ("pcost", product, ""), ("psrc", product, ""), ("pauto", product, "")):
             assert "рухсатингиз йўқ" in await t.press(who, do, shop, i, arg), (who, do)
+
+
+async def lots(t, shop):
+    async with t.sessions() as s:
+        return (await P.book(s, shop)).lots
+
+
+async def test_whole_sheep_sold_by_kg(t):
+    """1 qo'y 6 000 000 ga olinadi, kilolab sotiladi: avval puli qoplanadi, ortgani foyda."""
+    shop = await shop_of(t)
+    await deal(t, shop, "purchase", "Фермер", "1 қўй 6. 000.000")
+    sheep = await prod(t, "қўй")
+    doc = await t.scalar(select(Document.id))
+    assert "Очиқ" in await t.press(MAIN, "lots", shop)
+    await deal(t, shop, "sale", "Али", "Қўй гўшти 40 кг 100.000")
+    meat = await prod(t, "Қўй гўшти")
+    assert await gain(t, shop) == (0, 0, 0, 4_000_000)
+    assert "белгиланг" in await t.press(MAIN, "lpart", shop, doc, str(sheep))
+    await t.press(MAIN, "lpart", shop, doc, f"{sheep}-{meat}")
+    out = await t.press(MAIN, "lot", shop, doc, str(sheep))
+    assert "Олинди: 6 000 000" in out.replace("<b>", "") and "яна: <b>2 000 000 сўм" in out and "40 кг" in out
+    assert await gain(t, shop) == (4_000_000, 4_000_000, 0, 0)
+    await deal(t, shop, "sale", "Али", "Қўй гўшти 25 кг 100.000")
+    assert await gain(t, shop) == (6_500_000, 6_000_000, 500_000, 0)
+    assert "Ҳозирча фойда: <b>500 000" in await t.press(MAIN, "lot", shop, doc, str(sheep))
+    # Yangi qo'y: eskisi yopilmaguncha sotuv eskisiga yoziladi.
+    await deal(t, shop, "purchase", "Фермер", "1 қўй 5 000 000")
+    new = await t.scalar(select(Document.id).order_by(Document.id.desc()))
+    assert "эскироқ партияси ҳали очиқ" in await t.press(MAIN, "lot", shop, new, str(sheep))
+    assert "Партия тугадими" in await t.press(MAIN, "lclose", shop, doc, str(sheep))
+    assert "Соф фойда: <b>500 000" in await t.press(MAIN, "lclose2", shop, doc, str(sheep))
+    await deal(t, shop, "sale", "Али", "Қўй гўшти 10 кг 100.000")
+    a, b = await lots(t, shop)
+    assert (a.sold, b.sold) == (650_000_000, 100_000_000) and not a.open and b.open
+    # Ikkinchi qo'y zarar bilan tugadi.
+    out = await t.press(MAIN, "lclose2", shop, new, str(sheep))
+    assert "Зарар: <b>4 000 000" in out
+    assert (await gain(t, shop))[2] == 500_000 - 4_000_000
+    await t.press(MAIN, "lopen", shop, new, str(sheep))
+    assert (await gain(t, shop))[2] == 500_000
+    assert "тугаган" in await t.press(MAIN, "lots", shop, arg="done")
+    for who in (STRANGER,):
+        for do in ("lot", "lclose", "lclose2", "lopen", "lpart"):
+            assert "рухсатингиз йўқ" in await t.press(who, do, shop, doc, str(sheep))
+        assert "рухсатингиз йўқ" in await t.press(who, "lots", shop)
+
+
+async def test_ten_sacks_total_price(t):
+    """«10 қоп ун 6 000 000» - hammasining narxi. Qoplab sotilsa, har qopdan foyda."""
+    shop = await shop_of(t)
+    await t.press(MAIN, "pnew", shop, arg="purchase")
+    await t.say(MAIN, "База")
+    await t.say(MAIN, SKIP)
+    assert "60 000 000" in await t.say(MAIN, "10қоб ун 6.000.000")
+    out = await t.press(MAIN, "dtot", arg="1")
+    assert "600 000" in out and "Жами: 6 000 000 сўм" in out
+    await t.press(MAIN, "dsave")
+    await deal(t, shop, "sale", "Али", "ун 3 қоп 700 000")
+    assert await gain(t, shop) == (2_100_000, 1_800_000, 300_000, 0)
+    await deal(t, shop, "sale", "Али", "ун 8 қоп 700 000")  # 11 qop: bittasi xariddan ortiq
+    assert await gain(t, shop) == (7_000_000, 6_000_000, 1_000_000, 700_000)
+    assert "кўп сотилган" in await t.press(MAIN, "stock", shop)
+    assert not (await lots(t, shop))[0].open
+    await deal(t, shop, "purchase", "База", "ун 10 қоп 500 000")  # kutib turgan sotuv yangi partiyaga o'tadi
+    assert await gain(t, shop) == (7_700_000, 6_500_000, 1_200_000, 0)

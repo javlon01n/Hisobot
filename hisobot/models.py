@@ -128,6 +128,14 @@ class ProductCost(Base):
     source_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
 
 
+class LotClose(Base):
+    """Tugatilgan partiya. Partiya - bitta xarid hujjatidagi bitta tovar."""
+    __tablename__ = "lot_closes"
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    at: Mapped[datetime] = mapped_column(default=now)
+
+
 class Document(Base):
     __tablename__ = "documents"
     __table_args__ = (
