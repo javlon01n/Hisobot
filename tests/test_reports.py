@@ -67,7 +67,7 @@ async def test_invoice_pdf(t):
 async def test_report_and_debts(t):
     shop, pid = await filled(t)
     out = await t.press(MAIN, "rep", shop, arg="day")
-    assert "Кирим: 5 067 200 сўм" in out and "Бикин, 25,15 кг" in out
+    assert "Харид (кирим): 5 067 200 сўм" in out and "Бикин, 25,15 кг" in out
     assert "Мен қарздорман, жами: 6 067 800 сўм" in await t.press(MAIN, "debt", shop)
 
 

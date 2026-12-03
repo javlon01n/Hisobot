@@ -8,7 +8,7 @@ from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import AnswerCallbackQuery, DeleteMessage, EditMessageText, GetMe, SendMessage
 from aiogram.types import CallbackQuery, Chat, Contact, Message, Update, User as TgUser
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from hisobot.bot.app import build
 from hisobot.bot.ui import Cb, btn, kb
@@ -104,12 +104,15 @@ async def open_shop(t, name="Гўшт", phone=PHONES[MAIN], tariff="medium"):
     return await t.scalar(select(Shop.id).where(Shop.name == name))
 
 
-async def add_partner(t, shop, phone=PHONES[CLIENT]):
+async def add_partner(t, shop, phone=PHONES[CLIENT], name="Қассоб <Сардор>"):
     await t.press(MAIN, "pnew", shop)
-    await t.say(MAIN, "Қассоб <Сардор>")
-    await t.phone(MAIN, phone)
+    assert "Ҳисоб тенг" in await t.say(MAIN, name)  # ismi yozilishi bilan saqlanadi
+    pid = await t.scalar(select(func.max(Partner.id)))
+    await t.press(MAIN, "popen", shop, pid)
     await t.press(MAIN, "pside", arg="-")
-    return await t.say(MAIN, "2 000 600")
+    await t.say(MAIN, "2 000 600")
+    await t.press(MAIN, "pphone", shop, pid)
+    return await t.phone(MAIN, phone)
 
 
 async def test_full_path(t):
@@ -172,7 +175,7 @@ async def test_same_phone_twice_is_refused(t):
     shop = await open_shop(t)
     await t.contact(MAIN)
     await add_partner(t, shop)
-    assert "бошқа ҳамкорга" in await add_partner(t, shop)
+    assert "бошқа ҳамкорга" in await add_partner(t, shop, name="Қандчи")
 
 
 async def test_owner_payment_and_stop(t):
@@ -259,34 +262,31 @@ async def test_own_number_by_button(t):
 
 
 async def test_contact_card_of_another_person(t):
-    """Telefon kitobidan yuborilgan kontakt qabul qilinadi, lekin yuboruvchining raqami bo'lib qolmaydi."""
+    """Telefon kitobidan yuborilgan kontakt hamkor bo'ladi, yuboruvchining raqami bo'lib qolmaydi."""
     shop = await open_shop(t)
     await t.contact(MAIN)
     await t.press(MAIN, "pnew", shop)
-    await t.say(MAIN, "Қассоб")
     assert PHONES[CLIENT] in await t.contact(MAIN, PHONES[CLIENT], owner=CLIENT)
-    await t.press(MAIN, "phok", arg=PHONES[CLIENT])
-    await t.press(MAIN, "pside", arg="0")
     assert await t.scalar(select(Partner.phone)) == PHONES[CLIENT]
     assert await t.scalar(select(User.phone).where(User.telegram_id == MAIN)) == PHONES[MAIN]
 
 
-async def test_phone_can_be_corrected_skipped_or_cancelled(t):
+async def test_phone_can_be_corrected_or_cancelled(t):
     shop = await open_shop(t)
     await t.contact(MAIN)
     await t.press(MAIN, "pnew", shop)
     await t.say(MAIN, "Қассоб")
+    pid = await t.scalar(select(Partner.id))
+    await t.press(MAIN, "pphone", shop, pid)
     await t.say(MAIN, PHONES[HELPER])
     assert "юборинг" in await t.press(MAIN, "phno")
     await t.say(MAIN, PHONES[CLIENT])
     assert "эскирган" in await t.press(MAIN, "phok", arg=PHONES[HELPER])
-    assert "Бошланғич" in await t.press(MAIN, "phok", arg=PHONES[CLIENT])
-    await t.press(MAIN, "pnew", shop)
-    await t.say(MAIN, "Қандчи")
-    assert "Бошланғич" in await t.say(MAIN, "Рақами йўқ")
+    assert PHONES[CLIENT] in await t.press(MAIN, "phok", arg=PHONES[CLIENT])
     await t.press(MAIN, "mnew", shop)
     assert "Бекор қилинди" in await t.say(MAIN, "❌ Бекор қилиш")
-    assert "давлат коди" in [await t.press(MAIN, "mnew", shop), await t.say(MAIN, "010-1234-5678")][1]
+    await t.press(MAIN, "mnew", shop)
+    assert "давлат коди" in await t.say(MAIN, "010-1234-5678")
 
 
 async def test_start_always_returns_home(t):
@@ -350,7 +350,7 @@ async def test_owner_with_shop_starts_in_shop(t):
     out = await t.say(OWNER, "/start")
     assert "Бош админ" in out and "Платформа" not in out
     labels = [b.text for m in t.bot.session.sent for row in m.reply_markup.inline_keyboard for b in row]
-    assert any("Кирим" in x for x in labels) and any("Чиқим" in x for x in labels)
+    assert any("кирим" in x for x in labels) and any("чиқим" in x for x in labels)
     assert "Платформа" in await t.say(OWNER, "/platforma")
     assert "Тушунмадим" in await t.say(STRANGER, "/platforma")
     assert shop
@@ -362,9 +362,7 @@ async def test_sale_from_menu_with_new_partner_and_product(t):
     await t.contact(MAIN)
     assert "Кимга сотдингиз?" in await t.press(MAIN, "go", shop, arg="sale")
     await t.press(MAIN, "pnew", shop, arg="sale")
-    await t.say(MAIN, "Сардор")
-    await t.say(MAIN, "Рақами йўқ")
-    assert "Қайси товар?" in await t.press(MAIN, "pside", arg="0")
+    assert "Қайси товар?" in await t.say(MAIN, "Сардор")
     assert "Нимада ўлчанади" in await t.say(MAIN, "Орқа сон лаҳм")
     assert "Қанча?" in await t.press(MAIN, "dunit", arg="кг")
     assert "нархи қанча" in await t.say(MAIN, "1")
