@@ -1,0 +1,185 @@
+"""Do'konchi ko'zi bilan: har bir yo'l boshidan oxirigacha."""
+from sqlalchemy import func, select
+
+from hisobot.models import Document, Kind, Line, Partner, Product
+from test_bot import CLIENT, HELPER, MAIN, PHONES, STRANGER, open_shop, t  # noqa: F401
+from test_docs import add_helper, ready
+
+
+def buttons(t):
+    out = []
+    for m in t.bot.session.sent:
+        markup = getattr(m, "reply_markup", None)
+        for row in getattr(markup, "inline_keyboard", []) or []:
+            out += [b.text for b in row]
+    return out
+
+
+async def shop_of(t):
+    shop = await open_shop(t)
+    await t.contact(MAIN)
+    return shop
+
+
+async def test_partner_survives_start(t):
+    """Foydalanuvchi topgan xato: hamkor qo'shilib, /start bosilsa yo'qolardi."""
+    shop = await shop_of(t)
+    await t.press(MAIN, "go", shop, arg="sale")
+    await t.press(MAIN, "pnew", shop, arg="sale")
+    assert "Қайси товар?" in await t.say(MAIN, "Сардор")
+    await t.say(MAIN, "/start")
+    for what in ("sale", "purchase", "pay", "ret"):
+        await t.press(MAIN, "go", shop, arg=what)
+        assert "Сардор" in buttons(t)
+    assert "Сардор" in await t.press(MAIN, "pl", shop)
+
+
+async def test_phone_typed_as_name(t):
+    shop = await shop_of(t)
+    await t.press(MAIN, "pnew", shop, arg="sale")
+    assert "исмини ёзинг" in await t.say(MAIN, "+998900000077")
+    assert "Қайси товар?" in await t.say(MAIN, "Сардор")
+    assert (await t.scalar(select(Partner.phone))) == "+998900000077"
+    await t.press(MAIN, "pnew", shop)
+    assert "+998901112233" in await t.say(MAIN, "Алишер +998 90 111 22 33")
+
+
+async def test_name_and_price_in_one_message_then_paid(t):
+    shop = await shop_of(t)
+    await t.press(MAIN, "pnew", shop, arg="sale")
+    await t.say(MAIN, "Сардор")
+    out = await t.say(MAIN, "Orqa son lahm 2 kg 145000")
+    assert "290 000 сўм" in out and "Сақлангач: У қарздор: 290 000 сўм" in out
+    assert "Жами: 300 000 сўм" in await t.say(MAIN, "Ёғ 1 кг 10000")
+    assert "Пулини олдингизми?" in await t.press(MAIN, "dsave")
+    doc = await t.scalar(select(Document.id))
+    await t.press(MAIN, "dpart", shop, doc)
+    assert "Сонни тушунмадим" in await t.say(MAIN, "abc")
+    assert "катта" in await t.say(MAIN, "999999")
+    assert "қандай тўланди" in await t.say(MAIN, "100000")
+    assert "У қарздор: 200 000 сўм" in await t.press(MAIN, "dpay2", shop, doc, "10000000-0")
+    assert "аввал ёзилган" in await t.press(MAIN, "dpay2", shop, doc, "10000000-0")
+    assert await t.scalar(select(func.count(Document.id))) == 2
+    assert await t.scalar(select(Document.note).where(Document.kind == Kind.pay_in)) == "Нақд, Ч-000001 учун"
+
+
+async def test_many_lines_and_bad_line(t):
+    shop = await shop_of(t)
+    await t.press(MAIN, "pnew", shop, arg="purchase")
+    await t.say(MAIN, "Фермер")
+    assert "тушунмадим" in await t.say(MAIN, "Гўшт 2 кг 100000\nнимадир")
+    assert await t.scalar(select(func.count(Product.id))) == 0
+    out = await t.say(MAIN, "Гўшт 2 кг 100000\nЁғ 3 кг 20000")
+    assert "Жами: 260 000 сўм" in out
+    assert "Пулини бердингизми?" in await t.press(MAIN, "dsave")
+    assert await t.scalar(select(func.count(Line.id))) == 2
+
+
+async def test_quick_text_from_menu(t):
+    shop = await shop_of(t)
+    assert "сотувми ёки харидми" in await t.say(MAIN, "go'sht 2 kg 145000")
+    await t.press(MAIN, "go", shop, arg="sale")
+    await t.press(MAIN, "pnew", shop, arg="sale")
+    assert "290 000 сўм" in await t.say(MAIN, "Сардор")
+    await t.press(MAIN, "dsave")
+    # Hamkor so'ralganda tovar yozilsa ham yo'qolmaydi.
+    await t.press(MAIN, "go", shop, arg="sale")
+    await t.say(MAIN, "Ёғ 1 кг 5000")
+    pid = await t.scalar(select(Partner.id))
+    assert "5 000 сўм" in await t.press(MAIN, "dnew", shop, pid, "sale")
+
+
+async def test_walk_in_customer(t):
+    shop = await shop_of(t)
+    for _ in range(2):
+        assert "Қайси товар?" in await t.press(MAIN, "dwalk", shop, arg="sale")
+        await t.say(MAIN, "Гўшт 1 кг 145000")
+        await t.press(MAIN, "dsave")
+        doc = await t.scalar(select(func.max(Document.id)))
+        await t.press(MAIN, "dpay", shop, doc, "14500000")
+        assert "Ҳисоб тенг" in await t.press(MAIN, "dpay2", shop, doc, "14500000-1")
+    assert await t.scalar(select(func.count(Partner.id))) == 1
+    assert "Пул олдим: <b>290 000</b>" in await t.press(MAIN, "sh", shop)
+    assert "Оддий харидор" in await t.press(MAIN, "all", shop)
+
+
+async def test_payment_accepts_amount_with_words(t):
+    shop, pid = await ready(t)
+    await t.press(MAIN, "dnew", shop, pid, "pay_in")
+    out = await t.say(MAIN, "140000 гўшт учун")
+    assert "140 000 сўм" in out and "гўшт учун" in out
+    assert "Карта" in await t.press(MAIN, "dmeth", arg="1")
+    assert "150 000 сўм" in await t.say(MAIN, "150000")
+    assert "Сақланди" in await t.press(MAIN, "dsave")
+
+
+async def test_start_keeps_unsaved_items(t):
+    shop, pid = await ready(t)
+    await t.press(MAIN, "dnew", shop, pid, "sale")
+    await t.say(MAIN, "Гўшт 2 кг 145000")
+    assert "Сақланмаган ёзув" in await t.say(MAIN, "/start")
+    assert "290 000" in await t.press(MAIN, "dback")
+    await t.say(MAIN, "/start")
+    await t.press(MAIN, "home")
+    assert "Сақланмаган" not in await t.say(MAIN, "/start")
+
+
+async def test_qty_with_price_and_search(t):
+    shop, pid = await ready(t)
+    await t.press(MAIN, "dnew", shop, pid, "sale")
+    assert "Нимада ўлчанади" in await t.say(MAIN, "Гўшт")
+    await t.press(MAIN, "dunit", arg="кг")
+    assert "290 000 сўм" in await t.say(MAIN, "2 кг 145000")
+    await t.press(MAIN, "go", shop, arg="sale")
+    await t.say(MAIN, "қассоб")
+    assert "Қассоб <Сардор>" in buttons(t)
+    assert "топилмади" in await t.say(MAIN, "йўқ одам")
+    await t.press(MAIN, "pl", shop)
+    assert "Қассоб" in await t.say(MAIN, "қасс")
+    assert "Қассоб" in await t.press(MAIN, "pl", shop, arg="debt")
+
+
+async def test_opening_name_and_card(t):
+    shop, pid = await ready(t)
+    assert "икки миллион олти юз сўм" in await t.press(MAIN, "p", shop, pid)
+    await t.press(MAIN, "pname", shop, pid)
+    assert "Янги ном" in await t.say(MAIN, "Янги ном")
+    await t.press(MAIN, "popen", shop, pid)
+    assert "Ҳисоб тенг" in await t.press(MAIN, "pside", arg="0")
+
+
+async def test_new_buttons_are_guarded(t):
+    shop, pid = await ready(t)
+    await t.press(MAIN, "dnew", shop, pid, "sale")
+    await t.say(MAIN, "Гўшт 1 кг 1000")
+    await t.press(MAIN, "dsave")
+    doc = await t.scalar(select(Document.id))
+    await t.contact(STRANGER)
+    for who in (STRANGER, CLIENT):
+        for do, i, arg in (("all", 0, ""), ("dwalk", 0, "sale"), ("dpay", doc, "100000"), ("dpart", doc, ""),
+                           ("dpay2", doc, "100000-0"), ("pinfo", pid, ""), ("pname", pid, ""), ("popen", pid, "")):
+            assert "рухсатингиз йўқ" in await t.press(who, do, shop, i, arg)
+    await add_helper(t, shop, "cashier")
+    for do in ("pinfo", "pname", "popen"):
+        assert "рухсатингиз йўқ" in await t.press(HELPER, do, shop, pid)
+    await t.press(HELPER, "dnew", shop, pid, "sale")
+    assert "рухсатингиз йўқ" in await t.say(HELPER, "Янги товар 1 кг 1000")
+    assert "1 000 сўм" in await t.say(HELPER, "гўшт 1 кг 1000")
+    assert PHONES[HELPER]
+
+
+async def test_no_dead_ends(t):
+    """Har bir ekranda kamida bitta tugma bor: foydalanuvchi qotib qolmaydi."""
+    shop, pid = await ready(t)
+    await t.press(MAIN, "dnew", shop, pid, "sale")
+    await t.say(MAIN, "Гўшт 1 кг 1000")
+    await t.press(MAIN, "dsave")
+    doc = await t.scalar(select(Document.id))
+    for do, i, arg in (("sh", 0, ""), ("pl", 0, ""), ("pl", 0, "debt"), ("p", pid, ""), ("pinfo", pid, ""),
+                       ("pname", pid, ""), ("popen", pid, ""), ("all", 0, ""), ("dl", pid, ""), ("d", doc, ""),
+                       ("dcan", doc, ""), ("dpart", doc, ""), ("rep", 0, "day"), ("rep", 0, "week"), ("debt", 0, ""),
+                       ("ml", 0, ""), ("set", 0, ""), ("hist", 0, ""), ("ak", pid, ""), ("go", 0, "sale"),
+                       ("go", 0, "purchase"), ("go", 0, "pay"), ("go", 0, "ret"), ("dnew", pid, "sale"),
+                       ("dnew", pid, "pay"), ("dnew", pid, "ret"), ("dnew", pid, "pay_in"), ("pnew", 0, "sale")):
+        await t.press(MAIN, do, shop, i, arg)
+        assert buttons(t), do
