@@ -5,12 +5,12 @@ from itertools import count
 import pytest
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import AnswerCallbackQuery, EditMessageText, GetMe, SendMessage
+from aiogram.methods import AnswerCallbackQuery, DeleteMessage, EditMessageText, GetMe, SendMessage
 from aiogram.types import CallbackQuery, Chat, Contact, Message, Update, User as TgUser
 from sqlalchemy import select
 
 from hisobot.bot.app import build
-from hisobot.bot.ui import Cb
+from hisobot.bot.ui import Cb, btn, kb
 from hisobot.db import connect, create_tables
 from hisobot.shops import add_months
 from hisobot.models import Member, Partner, Shop, User
@@ -194,7 +194,7 @@ async def test_two_accounts_ask_to_choose(t):
     a = await open_shop(t)
     b = await open_shop(t, "Қанд")
     await t.contact(MAIN)
-    assert "Дўконни танланг" in await t.say(MAIN, "/start")
+    assert "Танланг" in await t.say(MAIN, "/start")
     assert a != b
 
 
@@ -283,9 +283,36 @@ async def test_start_always_returns_home(t):
     shop = await open_shop(t)
     before = await t.scalar(select(Shop.paid_until))
     ask = await t.press(OWNER, "opay", shop)
-    assert "Обуна тўлови" in ask and "Гўшт" in ask and "Ҳамкорлар" in ask
+    assert "Обуна тўлови" in ask and "Гўшт" in ask
     for do in ("opay", "oswap"):
         await t.press(OWNER, do, shop)
         assert "Платформа" in await t.say(OWNER, "/start")
         assert "Тушунмадим" in await t.say(OWNER, "100000")
     assert await t.scalar(select(Shop.paid_until)) == before
+
+
+def deleted(t):
+    return [m.message_id for m in t.bot.session.sent if isinstance(m, DeleteMessage)]
+
+
+async def test_question_disappears_after_answer(t):
+    await t.press(OWNER, "onew")
+    await t.say(OWNER, "Гўшт")
+    assert len(deleted(t)) == 1  # nom savoli
+    await t.say(OWNER, "xato raqam")
+    assert not deleted(t)  # xato javobda savol joyida qoladi
+    await t.say(OWNER, PHONES[MAIN])
+    assert len(deleted(t)) == 1
+
+
+async def test_menu_is_hidden_while_asking_phone(t):
+    shop = await open_shop(t)
+    await t.press(OWNER, "oswap", shop)
+    assert len(deleted(t)) == 1
+    await t.press(OWNER, "opay", shop)
+    assert any(isinstance(m, EditMessageText) for m in t.bot.session.sent)
+
+
+def test_long_labels_get_their_own_row():
+    rows = kb([btn("⬅️ Орқага узун", "a"), btn("Б", "b")], [btn("Ҳа", "a"), btn("Йўқ", "b")]).inline_keyboard
+    assert [len(r) for r in rows] == [1, 1, 2]

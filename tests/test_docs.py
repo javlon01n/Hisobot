@@ -245,3 +245,11 @@ async def test_stale_delete_button(t):
     await reference(t, shop, pid)
     await t.press(MAIN, "dpop", arg="0-2")
     assert "Рўйхат ўзгарган" in await t.press(MAIN, "dpop", arg="0-2")
+
+
+async def test_lists_show_full_text(t):
+    shop, pid = await ready(t)
+    await pay(t, shop, pid, "pay_out", "500")
+    assert "Тўлов: пул бердим: 500" in await t.press(MAIN, "dl", shop, pid)
+    assert "Сизга пул тўланди: 500" in await t.press(CLIENT, "cdl", id=pid)
+    assert "2 000 100 сўм" in await t.press(MAIN, "pl", shop)
