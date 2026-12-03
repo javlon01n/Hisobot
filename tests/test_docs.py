@@ -251,9 +251,19 @@ async def test_stale_delete_button(t):
 async def test_lists_show_full_text(t):
     shop, pid = await ready(t)
     await pay(t, shop, pid, "pay_out", "500")
-    assert "Тўлов: пул бердим: 500" in await t.press(MAIN, "dl", shop, pid)
-    assert "Сизга пул тўланди: 500" in await t.press(CLIENT, "cdl", id=pid)
-    assert "2 000 100 сўм" in await t.press(MAIN, "pl", shop)
+    await reference(t, shop, pid)
+    await t.press(MAIN, "dsave")
+    line = "Бикин: 25,15 кг × 128 000 = 3 219 200"
+    for who, do, sh, i, kind in ((MAIN, "dl", shop, pid, "Тўлов: пул бердим"), (MAIN, "p", shop, pid, "Харид (кирим)"),
+                                 (MAIN, "all", shop, 0, "Қассоб"), (CLIENT, "cdl", 0, pid, "Сизга пул тўланди"),
+                                 (CLIENT, "cl", 0, pid, "Сиздан олинди")):
+        out = await t.press(who, do, sh, i)
+        assert line in out and kind in out and "№1" in out and "№2" in out and "Жами: 5 067 200 сўм" in out
+        if do in ("dl", "all", "cdl"):
+            rows = t.bot.session.sent
+            labels = [b.text for m in rows for r in getattr(getattr(m, "reply_markup", None), "inline_keyboard", None) or [] for b in r]
+            assert any(x.startswith("№2 · ") and x.endswith(" · 5 067 200") for x in labels)
+    assert "7 067 300 сўм" in await t.press(MAIN, "pl", shop)
 
 
 async def test_numbers_go_in_order(t):

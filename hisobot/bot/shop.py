@@ -16,7 +16,7 @@ from ..shops import (
     remove_member, rename_partner, set_opening, set_partner_phone,
 )
 from . import phone
-from .docs import TITLES, begin, offer
+from .docs import LIST, TITLES, begin, list_text, offer
 from .ui import PAGE, Cb, amount, btn, esc, kb, share, show
 
 
@@ -114,11 +114,9 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
     text = f"👤 <b>{esc(p.name)}</b>\n{status}\n\n{amount(ledger.balance_for_shop(b))}"
     if b:
         text += f"\n<i>{words(b)}</i>"
-    docs, _ = await D.listing(s, p, 0, 5)
+    docs, _ = await D.listing(s, p, 0, LIST)
     if docs:
-        text += "\n\n🧾 <b>Охирги ёзувлар</b>\n\n" + "\n\n".join(
-            f"{'❌ ' if x.cancelled_at else ''}{x.doc_date:%d.%m} {D.SHOP_NAMES[Kind(x.kind)]}\n<b>{fmt_money(x.total)}</b>"
-            for x in docs)
+        text += "\n\n🧾 <b>Охирги ёзувлар</b>" + list_text(docs, D.SHOP_NAMES)
     await show(event, text, kb(
         *([[btn(t, "dnew", shop.id, p.id, k)] for k, t in TITLES.items()] if can_write(shop) else []),
         invite,

@@ -3,12 +3,13 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
 
+from .. import documents as D
 from .. import ledger
 from ..access import memberships, partnerships, require_partner
 from ..models import Role
 from ..money import InputError
 from ..shops import ROLE_NAMES
-from .docs import Draft
+from .docs import LIST, Draft, list_text
 from .phone import STATES, is_own, not_in_step, verify_own
 from .owner import panel as owner_panel
 from .shop import panel as shop_panel
@@ -18,10 +19,12 @@ from .ui import CONTACT_KB, Cb, amount, btn, esc, kb, show
 async def partner_panel(event, s, user, partner_id: int) -> None:
     shop, p = await require_partner(s, user, partner_id)
     b = await ledger.balance(s, p)
+    docs, _ = await D.listing(s, p, 0, LIST)
     await show(
         event,
-        f"🏪 <b>{esc(shop.name)}</b>\n{esc(p.name)}\n\n{amount(ledger.balance_for_partner(b))}",
-        kb([btn("📄 Ҳужжатлар", "cdl", id=p.id), btn("📊 Далолатнома: PDF, Excel", "cak", id=p.id)], [btn("🔄 Янгилаш", "cl", id=p.id)], [btn("🏠 Бош саҳифа", "home")]),
+        f"🏪 <b>{esc(shop.name)}</b>\n{esc(p.name)}\n\n{amount(ledger.balance_for_partner(b))}"
+        + ("\n\n🧾 <b>Охирги ёзувлар</b>" + list_text(docs, D.PARTNER_NAMES) if docs else ""),
+        kb([btn("🧾 Ҳамма ёзувлар", "cdl", id=p.id), btn("📊 Далолатнома: PDF, Excel", "cak", id=p.id)], [btn("🔄 Янгилаш", "cl", id=p.id)], [btn("🏠 Бош саҳифа", "home")]),
     )
 
 

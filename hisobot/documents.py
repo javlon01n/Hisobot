@@ -25,6 +25,15 @@ PARTNER_NAMES = {
     Kind.pay_out: "Сизга пул тўланди", Kind.pay_in: "Сиз пул тўладингиз",
     Kind.return_out: "Сизга қайтарилди", Kind.return_in: "Сиз қайтардингиз",
 }
+# Tugmaga sig'adigan qisqa nomlar.
+SHOP_SHORT = {
+    Kind.purchase: "Харид", Kind.sale: "Сотув", Kind.pay_out: "Пул бердим", Kind.pay_in: "Пул олдим",
+    Kind.return_out: "Қайтардим", Kind.return_in: "Қайтарди",
+}
+PARTNER_SHORT = {
+    Kind.purchase: "Сотдим", Kind.sale: "Сотиб олдим", Kind.pay_out: "Пул олдим", Kind.pay_in: "Пул бердим",
+    Kind.return_out: "Менга қайтди", Kind.return_in: "Қайтардим",
+}
 PAYMENTS = (Kind.pay_in, Kind.pay_out)
 MAX_LINES = 50
 
