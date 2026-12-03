@@ -104,6 +104,7 @@ async def test_private(t):
     doc = await t.scalar(select(Document.id))
     await t.contact(STRANGER)
     await t.press(MAIN, "mnew", shop)
+    await t.say(MAIN, "Алишер")
     await t.phone(MAIN, PHONES[HELPER])
     await t.press(MAIN, "mrole", arg="cashier")
     await t.contact(HELPER)

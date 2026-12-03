@@ -12,12 +12,12 @@ from ..models import Kind, Role
 from ..money import InputError, fmt_money, fmt_som, norm_phone, parse_money, words
 from ..parse import parse_line, split_phone
 from ..shops import (
-    ROLE_NAMES, add_member, add_partner, clean_name, members, partner_by_name, registered,
-    remove_member, rename_partner, set_opening, set_partner_phone,
+    ROLE_NAMES, add_member, add_partner, clean_name, member, members, partner_by_name, registered,
+    remove_member, rename_member, rename_partner, set_opening, set_partner_phone,
 )
 from . import phone
 from .docs import LIST, TITLES, begin, list_text, offer
-from .ui import PAGE, Cb, amount, btn, esc, kb, share, show
+from .ui import PAGE, Cb, amount, btn, esc, invite_text, kb, share, show
 
 
 PARTNER_PHONE = ("📱 Энди ҳамкорнинг телефон рақамини юборинг.\n"
@@ -32,6 +32,8 @@ class Add(StatesGroup):
     p_opening = State()
     p_rename = State()
     p_find = State()
+    m_name = State()
+    m_rename = State()
     m_phone = State()
     m_role = State()
 
@@ -132,16 +134,34 @@ async def member_list(event, s, user, shop_id: int) -> None:
     lines, rows = [], []
     for m in await members(s, shop.id):
         u = await registered(s, m.phone)
-        lines.append(f"{ROLE_NAMES[Role(m.role)]}: {m.phone} {esc(u.name) + ' ✅' if u else '(кирмаган)'}")
-        if m.role != Role.main:
-            rows.append([btn(f"❌ {m.phone}", "mdel", shop.id, m.id)])
-    me = await event.bot.me()
-    await show(event, "🔑 <b>Админлар</b>\n\n" + "\n\n".join(lines)
-               + f"\n\nЯнги админга ҳавола: https://t.me/{me.username}?start=a",
+        name = m.name or (u.name if u else "")
+        lines.append(f"👤 <b>{esc(name or 'исми ёзилмаган')}</b>\n{ROLE_NAMES[Role(m.role)]}, {m.phone}\n"
+                     f"{'✅ ботга кирган' if u else '⏳ ҳали кирмаган'}")
+        rows.append([btn(f"👤 {name or m.phone}", "mone", shop.id, m.id)])
+    await show(event, "🔑 <b>Админлар</b>\n\n" + "\n\n".join(lines),
                kb(*rows, [btn("➕ Админ қўшиш", "mnew", shop.id)], [btn("⬅️ Орқага", "sh", shop.id)]))
 
 
-phone.STATES.add(Add.p_name.state)  # bu yerda yuborilgan kontakt ro'yxatdan o'tish emas
+async def member_card(event, s, user, shop_id: int, member_id: int, head: str = "") -> None:
+    shop, _ = await require_member(s, user, shop_id, Perm.manage)
+    m = await member(s, shop.id, member_id)
+    u = await registered(s, m.phone)
+    name = m.name or (u.name if u else "")
+    rows, hint = [], ""
+    if not u:
+        me = await event.bot.me()
+        rows.append([share("📨 Админга ҳавола юбориш", me.username, "a", invite_text(shop.name, m.name))])
+        hint = ("\n\nПастдаги «📨 Админга ҳавола юбориш» тугмасини босиб, ўша одамни танланг. "
+                f"У ҳаволани очиб, {m.phone} рақамини тугма билан тасдиқласа, иш панели очилади.")
+    rows.append([btn("✏️ Исмини ёзиш" if not m.name else "✏️ Исмини ўзгартириш", "mname", shop.id, m.id)])
+    if m.role != Role.main:
+        rows.append([btn("❌ Олиб ташлаш", "mdel", shop.id, m.id)])
+    await show(event, f"{head}👤 <b>{esc(name or 'исми ёзилмаган')}</b>\n{ROLE_NAMES[Role(m.role)]}, {m.phone}\n"
+               f"{'✅ ботга кирган' if u else '⏳ ҳали кирмаган'}{hint}",
+               kb(*rows, [btn("🔑 Админлар", "ml", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
+
+
+phone.STATES |= {Add.m_name.state, Add.p_name.state}  # bu yerda yuborilgan kontakt ro'yxatdan o'tish emas
 
 
 def make() -> Router:
@@ -306,9 +326,25 @@ def make() -> Router:
     @r.callback_query(Cb.filter(F.do == "mnew"))
     async def m_new(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         await require_member(s, user, callback_data.shop, Perm.manage)
-        await state.set_state(Add.m_phone)
+        await state.set_state(Add.m_name)
         await state.set_data({"shop": callback_data.shop})
-        await phone.ask(c, MEMBER_PHONE)
+        await show(c, "Янги админнинг <b>исмини ёзинг</b>:\nМасалан: Алишер",
+                   kb([btn("❌ Бекор қилиш", "ml", callback_data.shop)]))
+
+    @r.message(Add.m_name, F.text | F.contact)
+    async def m_name(m: Message, s, user, state: FSMContext):
+        if m.contact:
+            name, number = m.contact.first_name, norm_phone("+" + m.contact.phone_number.lstrip("+"))
+        else:
+            name, number = split_phone(m.text)
+        if not name:
+            raise InputError("Аввал исмини ёзинг, рақамини кейин сўрайман")
+        await state.update_data(name=clean_name(name))
+        if number:
+            await m_phone(m, number, s, user, state)
+            return
+        await state.set_state(Add.m_phone)
+        await phone.ask(m, f"👤 <b>{esc(clean_name(name))}</b>\n\n{MEMBER_PHONE}", own=False)
 
     async def m_phone(event, number, s, user, state: FSMContext):
         await state.update_data(phone=number)
@@ -316,16 +352,39 @@ def make() -> Router:
         await show(event, "Ролини танланг:", kb(
             [btn(ROLE_NAMES[x], "mrole", arg=x) for x in (Role.admin, Role.cashier)]))
 
-    phone.step(r, Add.m_phone, MEMBER_PHONE, m_phone)
+    phone.step(r, Add.m_phone, MEMBER_PHONE, m_phone, own=False)
 
     @r.callback_query(Add.m_role, Cb.filter(F.do == "mrole"))
     async def m_role(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
         d = await state.get_data()
         shop, _ = await require_member(s, user, d["shop"], Perm.manage)
-        await add_member(s, user, shop, d["phone"], Role(callback_data.arg))
+        new = await add_member(s, user, shop, d["phone"], Role(callback_data.arg), d["name"])
         await state.clear()
         await s.commit()
-        await member_list(c, s, user, shop.id)
+        await member_card(c, s, user, shop.id, new.id, "✅ Админ қўшилди\n\n")
+
+    @r.callback_query(Cb.filter(F.do == "mone"))
+    async def m_one(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        await state.clear()
+        await member_card(c, s, user, callback_data.shop, callback_data.id)
+
+    @r.callback_query(Cb.filter(F.do == "mname"))
+    async def m_rename(c: CallbackQuery, callback_data: Cb, s, user, state: FSMContext):
+        shop, _ = await require_member(s, user, callback_data.shop, Perm.manage)
+        x = await member(s, shop.id, callback_data.id)
+        await state.set_state(Add.m_rename)
+        await state.set_data({"shop": shop.id, "member": x.id})
+        await show(c, f"👤 {esc(x.name or x.phone)}\n\nИсмини ёзинг:",
+                   kb([btn("❌ Бекор қилиш", "mone", shop.id, x.id)]))
+
+    @r.message(Add.m_rename, F.text)
+    async def m_renamed(m: Message, s, user, state: FSMContext):
+        d = await state.get_data()
+        shop, _ = await require_member(s, user, d["shop"], Perm.manage)
+        await rename_member(s, user, shop, d["member"], m.text)
+        await state.clear()
+        await s.commit()
+        await member_card(m, s, user, shop.id, d["member"])
 
     @r.callback_query(Cb.filter(F.do == "mdel"))
     async def m_del(c: CallbackQuery, callback_data: Cb, s, user):

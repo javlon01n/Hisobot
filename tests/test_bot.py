@@ -155,6 +155,7 @@ async def test_admin_added_then_removed(t):
     shop = await open_shop(t)
     await t.contact(MAIN)
     await t.press(MAIN, "mnew", shop)
+    await t.say(MAIN, "Алишер")
     await t.phone(MAIN, PHONES[HELPER])
     await t.press(MAIN, "mrole", arg="cashier")
     assert "Кассир" in await t.contact(HELPER)
@@ -169,6 +170,7 @@ async def test_small_tariff_has_one_admin(t):
     shop = await open_shop(t, tariff="small")
     await t.contact(MAIN)
     await t.press(MAIN, "mnew", shop)
+    await t.say(MAIN, "Алишер")
     await t.phone(MAIN, PHONES[HELPER])
     assert "Тарифингизда 1" in await t.press(MAIN, "mrole", arg="admin")
 
@@ -231,6 +233,7 @@ async def test_change_main_admin(t):
     assert PHONES[HELPER] in await t.press(OWNER, "oshop", shop)
     # Eski bosh admin qayta qo'shilsa, oddiy rol oladi; qaytarib almashtirsa ham bo'ladi.
     await t.press(HELPER, "mnew", shop)
+    await t.say(HELPER, "Алишер")
     await t.phone(HELPER, PHONES[MAIN])
     await t.press(HELPER, "mrole", arg="cashier")
     assert "рухсатингиз йўқ" in await t.press(MAIN, "ml", shop)
@@ -287,8 +290,10 @@ async def test_phone_can_be_corrected_or_cancelled(t):
     assert "эскирган" in await t.press(MAIN, "phok", arg=PHONES[HELPER])
     assert PHONES[CLIENT] in await t.press(MAIN, "phok", arg=PHONES[CLIENT])
     await t.press(MAIN, "mnew", shop)
+    await t.say(MAIN, "Алишер")
     assert "Бекор қилинди" in await t.say(MAIN, "❌ Бекор қилиш")
     await t.press(MAIN, "mnew", shop)
+    await t.say(MAIN, "Алишер")
     assert "давлат коди" in await t.say(MAIN, "010-1234-5678")
 
 

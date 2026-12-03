@@ -50,7 +50,7 @@ async def home(event, s, user, is_owner: bool) -> None:
     elif not user.phone:
         message = event if isinstance(event, Message) else event.message
         await message.answer(
-            "Ассалому алайкум! Ҳисобингизни кўриш учун рақамингизни улашинг.",
+            "Ассалому алайкум! Кириш учун рақамингизни улашинг: пастдаги «📱 Рақамни улашиш» тугмасини босинг.",
             reply_markup=CONTACT_KB,
         )
     else:

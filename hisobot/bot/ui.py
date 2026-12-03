@@ -28,6 +28,11 @@ def share(text: str, username: str, param: str, message: str) -> InlineKeyboardB
     return InlineKeyboardButton(text=text, url=f"https://t.me/share/url?url={link}&text={quote(message, safe='')}")
 
 
+def invite_text(shop: str, name: str | None = None) -> str:
+    return (f"{name + ', с' if name else 'С'}из «{shop}» дўконида админсиз. Ҳаволани очинг, «Старт»ни босинг "
+            "ва рақамингизни тугма билан тасдиқланг.")
+
+
 # Yonma-yon tugmalar: telefonda yozuv qirqilmasligi uchun eng uzun yozuv.
 FIT = {2: 9, 3: 6}
 
@@ -90,4 +95,4 @@ def page_row(do: str, shop: int, page: int, total: int, size: int = PAGE) -> lis
     return row
 
 
-__all__ = ["CONTACT_KB", "Cb", "LAST", "PAGE", "amount", "btn", "drop", "esc", "kb", "page_row", "share", "show"]
+__all__ = ["CONTACT_KB", "Cb", "LAST", "PAGE", "amount", "btn", "drop", "esc", "invite_text", "kb", "page_row", "share", "show"]

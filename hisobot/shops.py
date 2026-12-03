@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .access import TARIFFS, TRIAL_DAYS, Denied, check_member_limit, check_partner_limit
 from .config import today
-from .models import Audit, Member, Partner, Role, Shop, ShopPayment, User
+from .models import Audit, Member, MemberName, Partner, Role, Shop, ShopPayment, User
 from .money import InputError, fmt_som
 
 ROLE_NAMES = {Role.main: "Бош админ", Role.admin: "Админ", Role.cashier: "Кассир"}
@@ -72,7 +72,8 @@ async def undo_payment(s: AsyncSession, owner: User, shop: Shop, payment_id: int
     audit(s, shop.id, owner, f"Обуна тўлови бекор қилинди: {fmt_som(p.amount)}")
 
 
-async def add_member(s: AsyncSession, user: User, shop: Shop, phone: str, role: Role) -> Member:
+async def add_member(s: AsyncSession, user: User, shop: Shop, phone: str, role: Role,
+                     name: str = "") -> Member:
     if role == Role.main:
         raise Denied("Бош админ битта бўлади")
     await lock_shop(s, shop.id)
@@ -86,7 +87,30 @@ async def add_member(s: AsyncSession, user: User, shop: Shop, phone: str, role: 
         m = Member(shop_id=shop.id, phone=phone, role=role)
         s.add(m)
     await s.flush()
-    audit(s, shop.id, user, f"{ROLE_NAMES[role]} қўшилди: {phone}")
+    audit(s, shop.id, user, f"{ROLE_NAMES[role]} қўшилди: {name} {phone}")
+    await _set_name(s, m, name)
+    return m
+
+
+async def _set_name(s: AsyncSession, m: Member, name: str) -> None:
+    if name:
+        await s.merge(MemberName(member_id=m.id, name=clean_name(name)))
+        await s.flush()
+    await s.refresh(m, ["name"])
+
+
+async def rename_member(s: AsyncSession, user: User, shop: Shop, member_id: int, name: str) -> Member:
+    m = await member(s, shop.id, member_id)
+    old, name = m.name, clean_name(name)
+    await _set_name(s, m, name)
+    audit(s, shop.id, user, f"Админ исми: {old or m.phone} ўрнига {name}")
+    return m
+
+
+async def member(s: AsyncSession, shop_id: int, member_id: int) -> Member:
+    m = await s.scalar(select(Member).where(Member.id == member_id, Member.shop_id == shop_id, Member.active))
+    if not m:
+        raise Denied("Админ топилмади")
     return m
 
 
@@ -95,7 +119,7 @@ async def remove_member(s: AsyncSession, user: User, shop: Shop, member_id: int)
     if not m or m.role == Role.main:
         raise Denied("Бу админни олиб ташлаб бўлмайди")
     m.active = False
-    audit(s, shop.id, user, f"Админ олиб ташланди: {m.phone}")
+    audit(s, shop.id, user, f"Админ олиб ташланди: {m.name or ''} {m.phone}")
 
 
 async def members(s: AsyncSession, shop_id: int) -> list[Member]:

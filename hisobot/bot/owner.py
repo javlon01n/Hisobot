@@ -12,7 +12,7 @@ from ..models import Member, Role, Shop, ShopPayment
 from ..money import InputError, fmt_som, parse_money
 from ..shops import audit, change_main, clean_name, last_payment, open_shop, pay_subscription, registered, undo_payment
 from . import phone
-from .ui import PAGE, Cb, btn, esc, kb, page_row, show
+from .ui import PAGE, Cb, btn, esc, invite_text, kb, page_row, share, show
 
 
 MAIN_PHONE = "Бош админнинг телефон рақамини юборинг."
@@ -49,6 +49,7 @@ async def card(event, s, shop_id: int) -> None:
     paid = await s.scalar(select(func.coalesce(func.sum(ShopPayment.amount), 0))
                           .where(ShopPayment.shop_id == x.id))
     status = "Тўхтатилган" if not x.active else ("Ишлаяпти" if can_write(x) else "Муддати тугаган")
+    me = await event.bot.me()
     await show(event, (
         f"🏪 <b>{esc(x.name)}</b>\nБош админ: {phone}\nТариф: {TARIFFS[x.tariff].title}\n"
         f"Муддат: {x.paid_until:%d.%m.%Y}\nҲолати: {status}\n\nЖами тўлаган:\n<b>{fmt_som(int(paid))}</b>"
@@ -56,6 +57,8 @@ async def card(event, s, shop_id: int) -> None:
         [btn("💳 Обуна тўлови", "opay", x.id), btn("📦 Тариф", "otar", x.id)],
         [btn("⏸ Тўхтатиш" if x.active else "▶️ Ёқиш", "oact", x.id, arg="0" if x.active else "1")],
         [btn("↩️ Охирги тўловни бекор қилиш", "oundo", x.id)] if await last_payment(s, x) else [],
+        [share("📨 Админга ҳавола юбориш", me.username, "shop", invite_text(x.name))]
+        if phone and not await registered(s, phone) else [],
         [btn("👤 Бош админни алмаштириш", "oswap", x.id)],
         [btn("⬅️ Орқага", "own")],
     ))
@@ -112,8 +115,9 @@ def make() -> Router:
         me = await c.bot.me()
         await show(c, (
             f"✅ <b>{esc(shop.name)}</b> очилди. Синов муддати: {shop.paid_until:%d.%m.%Y} гача.\n\n"
-            f"Бош админга юборинг:\nhttps://t.me/{me.username}?start=shop"
-        ), kb([btn("🏪 Дўкон", "oshop", shop.id)], [btn("⬅️ Орқага", "own")]))
+            "Пастдаги тугмани босиб, ҳаволани бош админга юборинг. У рақамини тасдиқласа, иш панели очилади."
+        ), kb([share("📨 Админга ҳавола юбориш", me.username, "shop", invite_text(shop.name))],
+              [btn("🏪 Дўкон", "oshop", shop.id)], [btn("⬅️ Орқага", "own")]))
 
     @r.callback_query(Cb.filter(F.do == "oact"))
     async def toggle(c: CallbackQuery, callback_data: Cb, s, user):

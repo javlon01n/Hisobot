@@ -68,6 +68,18 @@ class Member(Base):
     active: Mapped[bool] = mapped_column(default=True)
 
 
+class MemberName(Base):
+    """Bosh admin qo'ygan ism. Alohida jadval: ishlab turgan bazaga ustun qo'shish shart emas."""
+    __tablename__ = "member_names"
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+
+
+Member.name = column_property(
+    select(MemberName.name).where(MemberName.member_id == Member.id).correlate_except(MemberName).scalar_subquery(),
+    expire_on_flush=False)
+
+
 class Partner(Base):
     __tablename__ = "partners"
     # Bitta raqam do'kon ichida bitta hamkorga tegishli: hisoblar aralashmaydi.
