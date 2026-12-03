@@ -128,7 +128,7 @@ async def test_documents_are_private(t):
 async def test_removed_admin_cannot_save_draft(t):
     shop, pid = await ready(t)
     await t.press(MAIN, "mnew", shop)
-    await t.say(MAIN, PHONES[HELPER])
+    await t.phone(MAIN, PHONES[HELPER])
     await t.press(MAIN, "mrole", arg="admin")
     await t.contact(HELPER)
     await t.press(HELPER, "dnew", shop, pid, "pay_in")
@@ -210,7 +210,7 @@ async def test_edit_payment(t):
 
 async def add_helper(t, shop, role):
     await t.press(MAIN, "mnew", shop)
-    await t.say(MAIN, PHONES[HELPER])
+    await t.phone(MAIN, PHONES[HELPER])
     await t.press(MAIN, "mrole", arg=role)
     await t.contact(HELPER)
 

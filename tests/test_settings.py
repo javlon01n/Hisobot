@@ -17,7 +17,7 @@ async def test_settings_and_history(t):
 async def test_phone_change_moves_access(t):
     shop, pid = await ready(t)
     await t.press(MAIN, "pphone", shop, pid)
-    await t.say(MAIN, PHONES[STRANGER])
+    await t.phone(MAIN, PHONES[STRANGER])
     await t.contact(STRANGER)
     assert "Сизга қарзмиз" in await t.press(STRANGER, "cl", id=pid)
     assert "рухсатингиз йўқ" in await t.press(CLIENT, "cl", id=pid)
@@ -38,7 +38,7 @@ async def test_private(t):
     await pay(t, shop, pid, "pay_in", "500")
     doc = await t.scalar(select(Document.id))
     await t.press(MAIN, "mnew", shop)
-    await t.say(MAIN, PHONES[HELPER])
+    await t.phone(MAIN, PHONES[HELPER])
     await t.press(MAIN, "mrole", arg="cashier")
     await t.contact(HELPER)
     await t.contact(STRANGER)

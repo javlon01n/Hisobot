@@ -76,7 +76,7 @@ async def test_private(t):
     doc = await t.scalar(select(Document.id))
     await t.contact(STRANGER)
     await t.press(MAIN, "mnew", shop)
-    await t.say(MAIN, PHONES[HELPER])
+    await t.phone(MAIN, PHONES[HELPER])
     await t.press(MAIN, "mrole", arg="cashier")
     await t.contact(HELPER)
     for do, a, b, c in (("rep", shop, 0, "day"), ("debt", shop, 0, ""), ("ak", shop, pid, "month"),

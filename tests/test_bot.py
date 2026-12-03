@@ -60,6 +60,11 @@ class Client:
     async def say(self, who, text):
         return await self._feed(message=msg(who, text))
 
+    async def phone(self, who, number):
+        out = await self.say(who, number)
+        assert "Рақам тўғрими?" in out
+        return await self.press(who, "phok", arg=number)
+
     async def press(self, who, do, shop=0, id=0, arg=""):
         return await self._feed(callback_query=CallbackQuery(
             id=str(next(ids)), chat_instance="1", message=msg(who, "x"),
@@ -87,7 +92,7 @@ async def t(tmp_path):
 async def open_shop(t, name="Гўшт", phone=PHONES[MAIN], tariff="medium"):
     await t.press(OWNER, "onew")
     await t.say(OWNER, name)
-    await t.say(OWNER, phone)
+    await t.phone(OWNER, phone)
     assert "очилди" in await t.press(OWNER, "onewt", arg=tariff)
     return await t.scalar(select(Shop.id).where(Shop.name == name))
 
@@ -95,7 +100,7 @@ async def open_shop(t, name="Гўшт", phone=PHONES[MAIN], tariff="medium"):
 async def add_partner(t, shop, phone=PHONES[CLIENT]):
     await t.press(MAIN, "pnew", shop)
     await t.say(MAIN, "Қассоб <Сардор>")
-    await t.say(MAIN, phone)
+    await t.phone(MAIN, phone)
     await t.press(MAIN, "pside", arg="-")
     return await t.say(MAIN, "2 000 600")
 
@@ -138,7 +143,7 @@ async def test_admin_added_then_removed(t):
     shop = await open_shop(t)
     await t.contact(MAIN)
     await t.press(MAIN, "mnew", shop)
-    await t.say(MAIN, PHONES[HELPER])
+    await t.phone(MAIN, PHONES[HELPER])
     await t.press(MAIN, "mrole", arg="cashier")
     assert "Кассир" in await t.contact(HELPER)
     assert "рухсатингиз йўқ" in await t.press(HELPER, "pnew", shop)
@@ -152,7 +157,7 @@ async def test_small_tariff_has_one_admin(t):
     shop = await open_shop(t, tariff="small")
     await t.contact(MAIN)
     await t.press(MAIN, "mnew", shop)
-    await t.say(MAIN, PHONES[HELPER])
+    await t.phone(MAIN, PHONES[HELPER])
     assert "Тарифингизда 1" in await t.press(MAIN, "mrole", arg="admin")
 
 
@@ -192,7 +197,7 @@ async def test_two_accounts_ask_to_choose(t):
 async def swap(t, shop, phone):
     await t.press(OWNER, "oswap", shop)
     await t.say(OWNER, phone)
-    return await t.press(OWNER, "oswap2", shop)
+    return await t.press(OWNER, "oswap2", shop, arg=phone)
 
 
 async def test_change_main_admin(t):
@@ -206,7 +211,7 @@ async def test_change_main_admin(t):
     assert PHONES[HELPER] in await t.press(OWNER, "oshop", shop)
     # Eski bosh admin qayta qo'shilsa, oddiy rol oladi; qaytarib almashtirsa ham bo'ladi.
     await t.press(HELPER, "mnew", shop)
-    await t.say(HELPER, PHONES[MAIN])
+    await t.phone(HELPER, PHONES[MAIN])
     await t.press(HELPER, "mrole", arg="cashier")
     assert "рухсатингиз йўқ" in await t.press(MAIN, "ml", shop)
     await swap(t, shop, PHONES[MAIN])
@@ -222,5 +227,48 @@ async def test_change_main_is_guarded(t):
         assert "эскирган" in await t.press(STRANGER, do, a)
     await t.press(OWNER, "oswap", a)
     await t.say(OWNER, PHONES[HELPER])
-    assert "эскирган" in await t.press(OWNER, "oswap2", b)
+    assert "эскирган" in await t.press(OWNER, "oswap2", b, arg=PHONES[HELPER])
     assert "шундоқ ҳам" in await swap(t, a, PHONES[MAIN])
+
+
+async def test_own_number_by_button(t):
+    """Egasi bosh admin sifatida o'z raqamini bitta tugma bilan yuboradi."""
+    await t.press(OWNER, "onew")
+    await t.say(OWNER, "Гўшт")
+    keyboard = [m.reply_markup.keyboard for m in t.bot.session.sent if isinstance(m, SendMessage)][0]
+    assert keyboard[0][0].request_contact
+    assert "Рақам тўғрими?" in await t.contact(OWNER, "+998900000001")
+    await t.press(OWNER, "phok", arg="+998900000001")
+    assert "очилди" in await t.press(OWNER, "onewt", arg="small")
+    assert "Бош админ" in await t.press(OWNER, "sh", await t.scalar(select(Shop.id)))
+
+
+async def test_contact_card_of_another_person(t):
+    """Telefon kitobidan yuborilgan kontakt qabul qilinadi, lekin yuboruvchining raqami bo'lib qolmaydi."""
+    shop = await open_shop(t)
+    await t.contact(MAIN)
+    await t.press(MAIN, "pnew", shop)
+    await t.say(MAIN, "Қассоб")
+    assert PHONES[CLIENT] in await t.contact(MAIN, PHONES[CLIENT], owner=CLIENT)
+    await t.press(MAIN, "phok", arg=PHONES[CLIENT])
+    await t.press(MAIN, "pside", arg="0")
+    assert await t.scalar(select(Partner.phone)) == PHONES[CLIENT]
+    assert await t.scalar(select(User.phone).where(User.telegram_id == MAIN)) == PHONES[MAIN]
+
+
+async def test_phone_can_be_corrected_skipped_or_cancelled(t):
+    shop = await open_shop(t)
+    await t.contact(MAIN)
+    await t.press(MAIN, "pnew", shop)
+    await t.say(MAIN, "Қассоб")
+    await t.say(MAIN, PHONES[HELPER])
+    assert "юборинг" in await t.press(MAIN, "phno")
+    await t.say(MAIN, PHONES[CLIENT])
+    assert "эскирган" in await t.press(MAIN, "phok", arg=PHONES[HELPER])
+    assert "Бошланғич" in await t.press(MAIN, "phok", arg=PHONES[CLIENT])
+    await t.press(MAIN, "pnew", shop)
+    await t.say(MAIN, "Қандчи")
+    assert "Бошланғич" in await t.say(MAIN, "Рақами йўқ")
+    await t.press(MAIN, "mnew", shop)
+    assert "Бекор қилинди" in await t.say(MAIN, "❌ Бекор қилиш")
+    assert "давлат коди" in [await t.press(MAIN, "mnew", shop), await t.say(MAIN, "010-1234-5678")][1]
