@@ -81,7 +81,7 @@ async def test_admin_name_and_link(t):
         assert "рухсатингиз йўқ" in await t.press(STRANGER, do, shop, mid)
     await t.contact(HELPER)
     assert "ботга кирган" in await t.press(MAIN, "mone", shop, mid) and not links()
-    await t.press(MAIN, "mdel", shop, mid)
+    await t.press(MAIN, "mdel2", shop, mid)
     assert "топилмади" in await t.press(MAIN, "mone", shop, mid)
     # Qayta qo'shilsa yangi ismi yoziladi.
     await t.press(MAIN, "mnew", shop)

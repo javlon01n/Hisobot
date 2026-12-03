@@ -3,7 +3,7 @@ from sqlalchemy import func, select
 
 from hisobot.config import today
 from hisobot.bot.phone import SKIP
-from hisobot.models import Document, Kind, Line, Partner, PartnerSide, Product
+from hisobot.models import Document, Kind, Line, Member, Partner, PartnerSide, Product
 from test_bot import CLIENT, HELPER, MAIN, PHONES, STRANGER, open_shop, t  # noqa: F401
 from test_docs import add_helper, ready
 
@@ -339,3 +339,24 @@ async def test_walk_in_can_pay_debt(t):
     await t.press(MAIN, "dnew", shop, pid, "pay_in")
     await t.say(MAIN, "100 000")
     assert "Ҳисоб тенг" in await t.press(MAIN, "dsave")
+
+
+async def test_home_is_short_and_delete_asks(t):
+    shop, _ = await ready(t)
+
+    def labels():
+        return [b.text for m in t.bot.session.sent for row in getattr(getattr(m, "reply_markup", None), "inline_keyboard", None) or []
+                for b in row]
+
+    await t.press(MAIN, "sh", shop)
+    assert labels() == ["📤 Сотув", "📥 Харид", "💵 Пул", "↩️ Қайтариш", "👥 Мижозлар ва қарзлар", "☰ Яна"]
+    await t.press(MAIN, "more", shop)
+    assert {"💹 Соф фойда", "💸 Харажатлар", "🔑 Админлар", "⚙️ Созламалар"} <= set(labels())
+    await add_helper(t, shop, "cashier")
+    await t.press(HELPER, "more", shop)
+    assert labels() == ["🧾 Сотув ёзувлари", "🏠 Бош саҳифа"]
+    mid = await t.scalar(select(Member.id).order_by(Member.id.desc()))
+    assert "Ростдан ўчирилсинми" in await t.press(MAIN, "mdel", shop, mid)
+    assert await t.scalar(select(Member.active).where(Member.id == mid))
+    await t.press(MAIN, "mdel2", shop, mid)
+    assert not await t.scalar(select(Member.active).where(Member.id == mid))

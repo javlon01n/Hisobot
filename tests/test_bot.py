@@ -162,7 +162,7 @@ async def test_admin_added_then_removed(t):
     assert "рухсатингиз йўқ" in await t.press(HELPER, "pnew", shop)
     assert "рухсатингиз йўқ" in await t.press(HELPER, "ml", shop)
     mid = await t.scalar(select(Member.id).where(Member.phone == PHONES[HELPER]))
-    await t.press(MAIN, "mdel", shop, mid)
+    await t.press(MAIN, "mdel2", shop, mid)
     assert "рухсатингиз йўқ" in await t.press(HELPER, "sh", shop)
 
 
@@ -358,7 +358,7 @@ async def test_owner_with_shop_starts_in_shop(t):
     out = await t.say(OWNER, "/start")
     assert "Бош админ" in out and "Платформа" not in out
     labels = [b.text for m in t.bot.session.sent for row in m.reply_markup.inline_keyboard for b in row]
-    assert any("Харид бўлими" in x for x in labels) and any("чиқим" in x for x in labels)
+    assert any("Харид" in x for x in labels) and any("Сотув" in x for x in labels)
     assert "Платформа" in await t.say(OWNER, "/platforma")
     assert "Тушунмадим" in await t.say(STRANGER, "/platforma")
     assert shop

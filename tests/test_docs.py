@@ -141,7 +141,7 @@ async def test_removed_admin_cannot_save_draft(t):
     await t.say(HELPER, "500")
     from hisobot.models import Member
     mid = await t.scalar(select(Member.id).where(Member.phone == PHONES[HELPER]))
-    await t.press(MAIN, "mdel", shop, mid)
+    await t.press(MAIN, "mdel2", shop, mid)
     assert "рухсатингиз йўқ" in await t.press(HELPER, "dsave")
     assert await t.scalar(select(func.count(Document.id))) == 0
 
