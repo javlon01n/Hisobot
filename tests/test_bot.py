@@ -1,4 +1,5 @@
 """Bot haqiqiy Telegramsiz, boshidan oxirigacha tekshiriladi."""
+import re
 from datetime import datetime
 from itertools import count
 
@@ -13,7 +14,7 @@ from hisobot.bot.app import build
 from hisobot.bot.ui import Cb, btn, kb
 from hisobot.db import connect, create_tables
 from hisobot.shops import add_months
-from hisobot.models import Member, Partner, Shop, User
+from hisobot.models import Member, Partner, Shop, ShopPayment, User
 
 OWNER, MAIN, HELPER, CLIENT, STRANGER = 1, 2, 3, 4, 5
 PHONES = {MAIN: "+998900000002", HELPER: "+998900000003", CLIENT: "+998900000004",
@@ -47,6 +48,11 @@ def msg(chat, text=None, chat_type="private", **k):
                    text=text, **k)
 
 
+def flat(text):
+    """Alohida qatordagi summani so'ziga qo'shadi, tekshirish oson bo'lsin."""
+    return re.sub(r":\n<b>([^<]*)</b>", r": \1", text)
+
+
 class Client:
     def __init__(self, dp, bot, sessions):
         self.dp, self.bot, self.sessions = dp, bot, sessions
@@ -55,7 +61,7 @@ class Client:
         self.bot.session.sent.clear()
         await self.dp.feed_update(self.bot, Update(update_id=next(ids), **k))
         return "\n".join(
-            m.text for m in self.bot.session.sent
+            flat(m.text) for m in self.bot.session.sent
             if isinstance(m, (SendMessage, EditMessageText, AnswerCallbackQuery)) and m.text)
 
     async def say(self, who, text):
@@ -173,8 +179,13 @@ async def test_owner_payment_and_stop(t):
     shop = await open_shop(t)
     before = await t.scalar(select(Shop.paid_until))
     await t.press(OWNER, "opay", shop)
-    assert "Сонни тушунмадим" in await t.say(OWNER, "бир ой")
-    out = await t.say(OWNER, "100000")
+    out = await t.say(OWNER, "Orqa son lahim 1kg narhi 145000 so'm")
+    assert "Сонни тушунмадим" in out and "фақат обуна" in out
+    assert "савдо эмас" in await t.say(OWNER, "100000")
+    assert await t.scalar(select(Shop.paid_until)) == before  # tasdiqsiz yozilmaydi
+    assert "эскирган" in await t.press(OWNER, "opay2", shop, arg="999")
+    out = await t.press(OWNER, "opay2", shop, arg="10000000")
+    assert "эскирган" in await t.press(OWNER, "opay2", shop, arg="10000000")
     after = await t.scalar(select(Shop.paid_until))
     # Oy soni so'ralmaydi: sana avtomatik, muddat eski muddat ustiga 1 oyga uzayadi.
     assert after == add_months(before, 1)
@@ -316,3 +327,55 @@ async def test_menu_is_hidden_while_asking_phone(t):
 def test_long_labels_get_their_own_row():
     rows = kb([btn("⬅️ Орқага узун", "a"), btn("Б", "b")], [btn("Ҳа", "a"), btn("Йўқ", "b")]).inline_keyboard
     assert [len(r) for r in rows] == [1, 1, 2]
+
+
+async def test_owner_can_undo_payment(t):
+    shop = await open_shop(t)
+    before = await t.scalar(select(Shop.paid_until))
+    assert "йўқ" in await t.press(OWNER, "oundo", shop)
+    await t.press(OWNER, "opay", shop)
+    await t.say(OWNER, "145000")
+    await t.press(OWNER, "opay2", shop, arg="14500000")
+    assert "145 000" in await t.press(OWNER, "oundo", shop)
+    pay = await t.scalar(select(ShopPayment.id))
+    assert "Жами тўлаган: 0 сўм" in await t.press(OWNER, "oundo2", shop, pay)
+    assert await t.scalar(select(Shop.paid_until)) == before
+    assert "аввал бекор" in await t.press(OWNER, "oundo2", shop, pay)
+    assert await t.scalar(select(Shop.paid_until)) == before
+
+
+async def test_owner_with_shop_starts_in_shop(t):
+    shop = await open_shop(t, phone="+998900000001")
+    await t.contact(OWNER, "+998900000001")
+    out = await t.say(OWNER, "/start")
+    assert "Бош админ" in out and "Платформа" not in out
+    labels = [b.text for m in t.bot.session.sent for row in m.reply_markup.inline_keyboard for b in row]
+    assert any("Кирим" in x for x in labels) and any("Чиқим" in x for x in labels)
+    assert "Платформа" in await t.say(OWNER, "/platforma")
+    assert "Тушунмадим" in await t.say(STRANGER, "/platforma")
+    assert shop
+
+
+async def test_sale_from_menu_with_new_partner_and_product(t):
+    """Menyudan boshlab: yangi hamkor, yangi tovar, miqdor, narx, saqlash."""
+    shop = await open_shop(t)
+    await t.contact(MAIN)
+    assert "Кимга сотдингиз?" in await t.press(MAIN, "go", shop, arg="sale")
+    await t.press(MAIN, "pnew", shop, arg="sale")
+    await t.say(MAIN, "Сардор")
+    await t.say(MAIN, "Рақами йўқ")
+    assert "Қайси товар?" in await t.press(MAIN, "pside", arg="0")
+    assert "Нимада ўлчанади" in await t.say(MAIN, "Орқа сон лаҳм")
+    assert "Қанча?" in await t.press(MAIN, "dunit", arg="кг")
+    assert "нархи қанча" in await t.say(MAIN, "1")
+    assert "145 000 сўм" in await t.say(MAIN, "145000")
+    assert "У қарздор: 145 000 сўм" in await t.press(MAIN, "dsave")
+    pid = await t.scalar(select(Partner.id))
+    await t.press(MAIN, "dnew", shop, pid, "sale")
+    assert "Қанча?" in await t.say(MAIN, "орқа СОН лаҳм")  # ro'yxatdagi tovar topiladi
+
+
+async def test_go_is_guarded(t):
+    shop = await open_shop(t)
+    await t.contact(STRANGER)
+    assert "рухсатингиз йўқ" in await t.press(STRANGER, "go", shop, arg="sale")

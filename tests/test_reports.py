@@ -33,7 +33,7 @@ async def test_akt(t):
     shop, pid = await filled(t)
     out = await t.press(MAIN, "ak", shop, pid, "month")
     assert "Бошида: Мен қарздорман: 2 000 600 сўм" in out
-    assert "Охирида: <b>Мен қарздорман: 6 067 800 сўм</b>" in out
+    assert "Охирида: Мен қарздорман: 6 067 800 сўм" in out
     text = pdf_text(t)
     assert "Солиштирма далолатнома" in text
     assert "5 067 200" in text and "6 067 800" in text and "Мол ёғи" in text
@@ -67,8 +67,8 @@ async def test_invoice_pdf(t):
 async def test_report_and_debts(t):
     shop, pid = await filled(t)
     out = await t.press(MAIN, "rep", shop, arg="day")
-    assert "Кирим: <b>5 067 200</b>" in out and "Бикин: 25,15 кг" in out
-    assert "Мен қарздорман: 6 067 800 сўм" in await t.press(MAIN, "debt", shop)
+    assert "Кирим: 5 067 200 сўм" in out and "Бикин, 25,15 кг" in out
+    assert "Мен қарздорман, жами: 6 067 800 сўм" in await t.press(MAIN, "debt", shop)
 
 
 async def test_private(t):

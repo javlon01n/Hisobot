@@ -3,7 +3,7 @@ from sqlalchemy import func, select
 
 from hisobot.models import Document, Line, Partner, Product, Shop
 from test_bot import (
-    CLIENT, HELPER, MAIN, OWNER, PHONES, STRANGER, add_partner, open_shop, t,  # noqa: F401
+    CLIENT, HELPER, MAIN, OWNER, PHONES, STRANGER, add_partner, flat, open_shop, t,  # noqa: F401
 )
 
 
@@ -39,9 +39,9 @@ async def test_reference_document_end_to_end(t):
     assert "Мен қарздорман: 7 067 800 сўм" in out
     to_client = [m for m in t.bot.session.sent if isinstance(m, SendMessage) and m.chat_id == CLIENT]
     assert len(to_client) == 1
-    assert "Олдин: Сизга қарзмиз: 2 000 600 сўм" in to_client[0].text
-    assert "Сизга қарзмиз: 7 067 800 сўм" in to_client[0].text
-    assert "Сиздан олинди" in to_client[0].text
+    assert "Олдин: Сизга қарзмиз: 2 000 600 сўм" in flat(to_client[0].text)
+    assert "Сизга қарзмиз: 7 067 800 сўм" in flat(to_client[0].text)
+    assert "Сиздан олинди" in flat(to_client[0].text)
 
 
 async def test_double_save_writes_once(t):
@@ -97,7 +97,8 @@ async def test_payment_and_cancel(t):
     out = await t.press(MAIN, "dcan2", shop, doc)
     assert "БЕКОР ҚИЛИНГАН" in out
     note = [m for m in t.bot.session.sent if getattr(m, "chat_id", 0) == CLIENT][0].text
-    assert "Олдин: Ҳисоб тенг" in note and "2 000 600" in note
+    note = flat(note)
+    assert "Олдин: <b>Ҳисоб тенг</b>" in note and "2 000 600" in note
     assert "бекор қила олмайсиз" in await t.press(MAIN, "dcan2", shop, doc)
     assert "Сизга қарзмиз: 2 000 600 сўм" in await t.press(CLIENT, "cl", id=pid)
 
@@ -153,8 +154,8 @@ async def test_duplicate_product_name(t):
     shop, pid = await ready(t)
     await reference(t, shop, pid)
     await t.press(MAIN, "dnewp")
-    await t.say(MAIN, "бикин")
-    assert "рўйхатда бор" in await t.press(MAIN, "dunit", arg="кг")
+    assert "Қанча?" in await t.say(MAIN, "бикин")
+    assert await t.scalar(select(func.count(Product.id))) == 2
 
 
 async def saved(t):
@@ -173,7 +174,7 @@ async def test_edit_document(t):
     await t.say(MAIN, "тузатилди")
     out = await t.press(MAIN, "dsave")
     assert "1 848 000 сўм" in out and "тузатилди" in out
-    note = [m.text for m in t.bot.session.sent if getattr(m, "chat_id", 0) == CLIENT][0]
+    note = [flat(m.text) for m in t.bot.session.sent if getattr(m, "chat_id", 0) == CLIENT][0]
     assert "Ҳужжат таҳрирланди" in note and "Нима ўзгарди" in note
     assert "➖ Бикин: 25,15 кг × 128 000 = 3 219 200" in note and "➖ Мол ёғи" not in note
     assert "Жами: 5 067 200 сўм → 1 848 000 сўм" in note and "Изоҳ: йўқ → тузатилди" in note
