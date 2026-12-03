@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import returns
 from .access import Denied, can_cancel
 from .config import local, now, today
-from .models import Document, DocumentEdit, Kind, Line, Member, Partner, Product, Shop, User
+from .models import Document, DocumentEdit, Kind, Line, Member, Partner, Product, ProductCost, Shop, User
 from .money import MAX_MONEY, InputError, fmt_money, fmt_qty, fmt_som, line_total, parse_discount, price_from_total
 from .shops import audit, clean_name, lock_shop
 
@@ -223,6 +223,21 @@ async def recent(s: AsyncSession, shop_id: int, page: int, size: int, kinds=tupl
 async def products(s: AsyncSession, shop_id: int) -> list[Product]:
     return list(await s.scalars(
         select(Product).where(Product.shop_id == shop_id).order_by(Product.name)))
+
+
+async def products_for(s: AsyncSession, shop_id: int, kind: Kind) -> list[Product]:
+    """Tanlash ro'yxati. Xaridda faqat avval butunligicha olinganlar (sigir, qop un), sotuvda esa
+    maydalab sotiladigan butun tovar ko'rinmaydi. Yangi nomni har doim yozsa bo'ladi."""
+    rows = await products(s, shop_id)
+    q = select(Line.product_id).join(Document).where(Document.shop_id == shop_id, Document.cancelled_at.is_(None))
+    whole = set(await s.scalars(select(ProductCost.source_id).where(ProductCost.source_id.is_not(None))))
+    if kind == Kind.purchase:
+        bought = set(await s.scalars(q.where(Document.kind == Kind.purchase))) | whole
+        return [p for p in rows if p.id in bought]
+    if kind == Kind.sale:
+        sold = set(await s.scalars(q.where(Document.kind == Kind.sale)))
+        return [p for p in rows if p.id in sold or p.id not in whole]
+    return rows
 
 
 async def product(s: AsyncSession, shop_id: int, pid: int) -> Product:

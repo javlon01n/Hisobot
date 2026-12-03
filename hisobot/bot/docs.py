@@ -251,14 +251,17 @@ async def pick(event, s, user, state: FSMContext, page: int = 0) -> None:
     if in_return(d):
         await pick_return(event, s, user, state, page)
         return
-    all_ = await D.products(s, shop.id)
+    kind = Kind(d["kind"])
+    all_ = await D.products_for(s, shop.id, kind)
+    example = "10 қоп ун 600000" if kind == Kind.purchase else "Гўшт 2 кг 145000"
     rows = [[btn(f"{p.name} ({p.unit})", "dprod", id=p.id)] for p in all_[page * PAGE:(page + 1) * PAGE]]
     can_add = Perm.catalog in ROLE_PERMS[Role(m.role)]
     await state.set_state(Draft.new_name)
     if not all_ and not can_add:
         text = "Ҳали товар йўқ. Админ қўшиши керак."
     else:
-        text = ("Номи, миқдори ва 1 бирлик нархини <b>бирга ёзинг</b>:\n<b>Гўшт 2 кг 145000</b>\n\n"
+        text = ("Номи, миқдори ва 1 бирлик нархини <b>бирга ёзинг</b>:\n"
+                f"<b>{example}</b>\n\n"
                 "Бир нечта товарни ҳар бирини янги қаторга ёзинг.\n"
                 + ("Фақат номини ёзсангиз ёки рўйхатдан танлассангиз, бот қолганини сўрайди.".replace("танлассангиз", "танласангиз")
                    if all_ else "Фақат номини ёзсангиз, бот қолганини сўрайди."))

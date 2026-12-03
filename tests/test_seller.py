@@ -283,3 +283,27 @@ async def test_purchase_has_its_own_section(t):
     await t.say(MAIN, "Фермер Вали")
     assert "Иккаласи ҳам" in await t.say(MAIN, SKIP)
     assert await t.scalar(select(func.count(Partner.id))) == 2
+
+
+async def test_purchase_list_has_only_whole_goods(t):
+    """Xaridda maydalab sotiladigan tovarlar, sotuvda esa butun sigir chiqmaydi."""
+    shop = await shop_of(t)
+    for name, what, line in (("Али", "sale", "Лаҳм 1 кг 100 000"), ("Фермер", "purchase", "1 сигир 9 000 000"),
+                             ("Фермер", "purchase", "Ун 10 қоп 300 000")):
+        await t.press(MAIN, "pnew", shop, arg=what)
+        await t.say(MAIN, name)
+        await t.say(MAIN, SKIP)
+        await t.say(MAIN, line)
+        await t.press(MAIN, "dsave")
+    ids = {x: await t.scalar(select(Product.id).where(Product.name == x)) for x in ("Лаҳм", "сигир")}
+    doc = await t.scalar(select(Document.id).where(Document.kind == Kind.purchase))
+    await t.press(MAIN, "lpart", shop, doc, f"{ids['сигир']}-{ids['Лаҳм']}")
+    ali, farmer = [await t.scalar(select(Partner.id).where(Partner.name == x)) for x in ("Али", "Фермер")]
+    await t.press(MAIN, "dnew", shop, farmer, "purchase")
+    seen = buttons(t)
+    assert "сигир (дона)" in seen and "Ун (қоп)" in seen and "Лаҳм (кг)" not in seen
+    await t.press(MAIN, "dnew", shop, ali, "sale")
+    seen = buttons(t)
+    assert "Лаҳм (кг)" in seen and "Ун (қоп)" in seen and "сигир (дона)" not in seen
+    await t.press(MAIN, "buy", shop)
+    assert not any("Товарлар" in x for x in buttons(t))
