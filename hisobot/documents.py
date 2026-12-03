@@ -16,7 +16,7 @@ UNITS = ("кг", "дона", "литр", "қоп")
 PREFIX = {Kind.purchase: "К", Kind.sale: "Ч", Kind.pay_in: "Т", Kind.pay_out: "Т",
           Kind.return_in: "Қ", Kind.return_out: "Қ"}
 SHOP_NAMES = {
-    Kind.purchase: "Кирим", Kind.sale: "Чиқим",
+    Kind.purchase: "Харид (кирим)", Kind.sale: "Сотув (чиқим)",
     Kind.pay_out: "Тўлов: пул бердим", Kind.pay_in: "Тўлов: пул олдим",
     Kind.return_out: "Қайтариш: мен қайтардим", Kind.return_in: "Қайтариш: менга қайтарди",
 }
@@ -179,6 +179,14 @@ async def listing(s: AsyncSession, partner: Partner, page: int, size: int):
     total = await s.scalar(select(func.count()).where(*cond))
     q = (select(Document).where(*cond).order_by(Document.doc_date.desc(), Document.id.desc())
          .offset(page * size).limit(size))
+    return list(await s.scalars(q)), total
+
+
+async def recent(s: AsyncSession, shop_id: int, page: int, size: int):
+    """Do'konning barcha hamkorlar bo'yicha oxirgi yozuvlari."""
+    total = await s.scalar(select(func.count()).where(Document.shop_id == shop_id))
+    q = (select(Document).where(Document.shop_id == shop_id)
+         .order_by(Document.id.desc()).offset(page * size).limit(size))
     return list(await s.scalars(q)), total
 
 
