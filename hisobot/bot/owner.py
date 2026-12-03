@@ -7,8 +7,9 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy import func, select
 
 from ..access import TARIFFS, Denied, can_write
+from ..config import local, now
 from ..models import Member, Role, Shop, ShopPayment
-from ..money import InputError, fmt_som, parse_money
+from ..money import fmt_som, parse_money
 from ..shops import audit, change_main, clean_name, open_shop, pay_subscription, registered
 from . import phone
 from .ui import PAGE, Cb, btn, esc, kb, page_row, show
@@ -142,19 +143,21 @@ def make() -> Router:
         await get_shop(s, callback_data.shop)
         await state.set_state(New.pay)
         await state.update_data(shop=callback_data.shop)
-        await show(c, "Ой сони ва суммани ёзинг. Масалан: <b>1 ой 100000</b>",
+        await show(c, "Тўланган суммани ёзинг. Масалан: <b>100000</b>\n\n"
+                   "Санани бот ўзи ёзади, муддат 1 ойга узаяди.",
                    kb([btn("Бекор қилиш", "oshop", callback_data.shop)]))
 
     @r.message(New.pay, F.text)
     async def save_pay(m: Message, s, user, state: FSMContext):
-        parts = m.text.split(maxsplit=2)
-        if len(parts) != 3 or parts[1].lower() not in ("ой", "oy") or not parts[0].isdecimal():
-            raise InputError("Масалан: 1 ой 100000")
-        months, amount = int(parts[0][:4]), parse_money(parts[2])
+        amount = parse_money(m.text)
         x = await get_shop(s, (await state.get_data())["shop"])
-        await pay_subscription(s, user, x, months, amount)
+        old = x.paid_until
+        await pay_subscription(s, user, x, 1, amount)
         await state.clear()
         await s.commit()
+        await m.answer(
+            f"✅ Тўлов ёзилди: <b>{fmt_som(amount)}</b>\nСана: {local(now()):%d.%m.%Y %H:%M}\n"
+            f"Муддат: {old:%d.%m.%Y} → <b>{x.paid_until:%d.%m.%Y}</b>")
         await card(m, s, x.id)
 
     # --- bosh adminni almashtirish ---
@@ -172,8 +175,8 @@ def make() -> Router:
             event,
             f"<b>{esc(x.name)}</b> дўконининг бош админи {number} бўлсинми? "
             "Эски бош админ бу дўконга кира олмай қолади.",
-            kb([btn("Ҳа, алмаштирилсин", "oswap2", x.id, arg=number), btn("✏️ Бошқа рақам", "oswap", x.id)],
-               [btn("Йўқ", "oshop", x.id)]))
+            kb([btn("✅ Ҳа, алмаштирилсин", "oswap2", x.id, arg=number)],
+               [btn("✏️ Бошқа рақам", "oswap", x.id), btn("Йўқ", "oshop", x.id)]))
 
     # Bu yerda tasdiqlash savoli o'zida bor, alohida so'ralmaydi.
     phone.step(r, New.swap, "", swap_phone, confirm=False)
