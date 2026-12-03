@@ -13,18 +13,21 @@ from ..money import InputError, fmt_money, fmt_som, norm_phone, parse_money, wor
 from ..parse import parse_line, split_phone
 from ..shops import (
     ROLE_NAMES, add_member, add_partner, clean_name, members, partner_by_name, registered,
-    remove_member, rename_partner, set_opening,
+    remove_member, rename_partner, set_opening, set_partner_phone,
 )
 from . import phone
 from .docs import TITLES, begin, offer
-from .ui import PAGE, Cb, amount, btn, esc, kb, show
+from .ui import PAGE, Cb, amount, btn, esc, kb, share, show
 
 
+PARTNER_PHONE = ("📱 Энди ҳамкорнинг телефон рақамини юборинг.\n"
+                 "Шу рақам билан ботга кирса, фақат сиз билан ҳисобини кўради.")
 MEMBER_PHONE = "Янги админнинг телефон рақамини юборинг."
 
 
 class Add(StatesGroup):
     p_name = State()
+    p_phone = State()
     p_side = State()
     p_opening = State()
     p_rename = State()
@@ -99,13 +102,15 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
     shop, m = await require_member(s, user, shop_id)
     p = await shop_partner(s, shop.id, partner_id)
     b = await ledger.balance(s, p)
+    invite = []
     if not p.phone:
         status = "📱 Рақами ёзилмаган"
     elif await registered(s, p.phone):
         status = f"📱 {p.phone}, ботга кирган ✅"
     else:
         me = await event.bot.me()
-        status = f"📱 {p.phone}, ҳали кирмаган. Унга ҳавола юборинг:\nhttps://t.me/{me.username}?start=p"
+        status = f"📱 {p.phone}, ҳали ботга кирмаган"
+        invite = [share("📨 Ҳамкорга ҳавола юбориш", me.username, "p", f"{shop.name}: ҳисобингизни шу ботда кўринг")]
     text = f"👤 <b>{esc(p.name)}</b>\n{status}\n\n{amount(ledger.balance_for_shop(b))}"
     if b:
         text += f"\n<i>{words(b)}</i>"
@@ -116,8 +121,9 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
             for x in docs)
     await show(event, text, kb(
         *([[btn(t, "dnew", shop.id, p.id, k)] for k, t in TITLES.items()] if can_write(shop) else []),
+        invite,
         [btn("🧾 Ҳамма ёзувлар", "dl", shop.id, p.id)],
-        [btn("📊 Солиштирма далолатнома", "ak", shop.id, p.id)],
+        [btn("📊 Далолатнома: PDF, Excel", "ak", shop.id, p.id)],
         [btn("✏️ Исми, рақами, эски қарзи", "pinfo", shop.id, p.id)]
         if can_write(shop) and Perm.catalog in ROLE_PERMS[Role(m.role)] else [],
         [btn("👥 Ҳамкорлар", "pl", shop.id)], [btn("🏠 Бош саҳифа", "sh", shop.id)]))
@@ -199,13 +205,32 @@ def make() -> Router:
         if not p:
             p = await add_partner(s, user, shop, name, number, 0)
         await s.commit()
+        if not p.phone:
+            # Hamkor saqlandi. Raqam alohida so'raladi: /start bosilsa ham hamkor yo'qolmaydi.
+            await state.set_state(Add.p_phone)
+            await state.update_data(partner=p.id)
+            await phone.ask(m, f"✅ <b>{esc(p.name)}</b> сақланди.\n\n{PARTNER_PHONE}", optional=True, own=False)
+            return
+        await added(m, s, user, state, d, p.id)
+
+    async def added(event, s, user, state: FSMContext, d: dict, pid: int):
         await state.clear()
         if d["then"]:  # yozuv o'rtasida qo'shilgan hamkor: yozuv davom etadi
             if d["quick"]:
                 await state.update_data(quick=d["quick"])
-            await begin(m, s, user, state, shop.id, p.id, d["then"])
+            await begin(event, s, user, state, d["shop"], pid, d["then"])
             return
-        await partner_card(m, s, user, shop.id, p.id)
+        await partner_card(event, s, user, d["shop"], pid)
+
+    async def p_phone(event, number, s, user, state: FSMContext):
+        d = await state.get_data()
+        _, p = await catalog_partner(s, user, d["shop"], d["partner"])
+        if number:
+            await set_partner_phone(s, user, p, number)
+            await s.commit()
+        await added(event, s, user, state, d, p.id)
+
+    phone.step(r, Add.p_phone, PARTNER_PHONE, p_phone, optional=True, own=False)
 
     # --- hamkor ma'lumoti ---
     async def catalog_partner(s, user, shop_id, pid):

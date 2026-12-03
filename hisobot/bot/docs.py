@@ -25,7 +25,7 @@ from ..models import Document, Kind, Member, Role
 from ..money import InputError, fmt_money, fmt_qty, fmt_som, parse_discount, parse_money, parse_qty
 from ..parse import parse_amount_note, parse_line, qty_for, unit_for_new
 from ..shops import WALK_IN, registered, walk_in
-from .ui import PAGE, Cb, amount as money_line, btn, esc, kb, page_row, show
+from .ui import PAGE, Cb, amount as money_line, btn, esc, kb, page_row, share, show
 
 log = logging.getLogger(__name__)
 
@@ -370,17 +370,23 @@ async def begin(event, s, user, state: FSMContext, shop_id: int, partner_id: int
 
 async def after_save(event, s, shop, doc, balance: int, tail: str) -> None:
     """Saqlangandan keyin: puli darrov to'landimi?"""
+    ask = ""
     kind, rows = Kind(doc.kind), []
     if kind in (Kind.sale, Kind.purchase):
         q = "Пулини олдингизми?" if kind == Kind.sale else "Пулини бердингизми?"
-        tail += f"\n\n💰 <b>{q}</b>"
+        ask = f"\n\n💰 <b>{q}</b>"
         rows = [[btn("✅ Ҳа, ҳаммасини", "dpay", shop.id, doc.id, str(doc.total))],
                 [btn("✏️ Бир қисмини", "dpart", shop.id, doc.id)],
                 [btn("📒 Йўқ, қарзга", "sh", shop.id)]]
+    p, invite = doc.partner, []
+    if p.phone and not await registered(s, p.phone):
+        tail += "\n\n📭 Ҳамкор ҳали ботга кирмаган, хабар бормади. Унга ҳавола юборинг."
+        me = await event.bot.me()
+        invite = [share("📨 Ҳамкорга ҳавола юбориш", me.username, "p", f"{shop.name}: ҳисобингизни шу ботда кўринг")]
     what = kind.value if kind in (Kind.sale, Kind.purchase) else "pay" if kind in D.PAYMENTS else "ret"
     await show(event, f"✅ <b>Сақланди</b>\n\n{doc_text(doc, shop.name, False)}\n\n"
-                      f"{money_line(ledger.balance_for_shop(balance))}{tail}",
-               kb(*rows, [btn(f"➕ Яна: {TITLES[what][2:].strip()}", "go", shop.id, arg=what)] if not rows else [],
+                      f"{money_line(ledger.balance_for_shop(balance))}{tail}{ask}",
+               kb(*rows, invite, [btn(f"➕ Яна: {TITLES[what][2:].strip()}", "go", shop.id, arg=what)] if not rows else [],
                   [btn("📥 PDF", "dpdf", shop.id, doc.id)] if not rows else [],
                   [btn("👤 Ҳамкор ҳисоби", "p", shop.id, doc.partner_id)],
                   [btn("🏠 Бош саҳифа", "sh", shop.id)]))

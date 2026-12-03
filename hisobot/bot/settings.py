@@ -90,7 +90,7 @@ def make() -> Router:
         p = await shop_partner(s, shop.id, callback_data.id)
         await state.set_state(Edit.phone)
         await state.set_data({"shop": shop.id, "partner": p.id})
-        await phone.ask(c, f"{esc(p.name)} учун янги рақамни юборинг. Ҳисобни энди фақат шу рақам эгаси кўради.")
+        await phone.ask(c, f"{esc(p.name)} учун янги рақамни юборинг. Ҳисобни энди фақат шу рақам эгаси кўради.", own=False)
 
     async def save_phone(event, number, s, user, state: FSMContext):
         d = await state.get_data()
@@ -101,7 +101,7 @@ def make() -> Router:
         await s.commit()
         await partner_card(event, s, user, shop.id, p.id)
 
-    phone.step(r, Edit.phone, "Янги рақамни юборинг.", save_phone)
+    phone.step(r, Edit.phone, "Янги рақамни юборинг.", save_phone, own=False)
 
     # --- hamkor savoli ---
     @r.callback_query(Cb.filter(F.do == "ask"))

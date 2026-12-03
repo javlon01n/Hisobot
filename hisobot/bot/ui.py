@@ -1,4 +1,5 @@
 from html import escape as esc
+from urllib.parse import quote
 
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters.callback_data import CallbackData
@@ -19,6 +20,12 @@ class Cb(CallbackData, prefix="h"):
 
 def btn(text: str, do: str, shop: int = 0, id: int = 0, arg: str = "") -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=Cb(do=do, shop=shop, id=id, arg=arg).pack())
+
+
+def share(text: str, username: str, param: str, message: str) -> InlineKeyboardButton:
+    """Telegramning «kimga yuboramiz» oynasini ochadigan tugma."""
+    link = quote(f"https://t.me/{username}?start={param}", safe="")
+    return InlineKeyboardButton(text=text, url=f"https://t.me/share/url?url={link}&text={quote(message, safe='')}")
 
 
 # Yonma-yon tugmalar: telefonda yozuv qirqilmasligi uchun eng uzun yozuv.
@@ -83,4 +90,4 @@ def page_row(do: str, shop: int, page: int, total: int) -> list[InlineKeyboardBu
     return row
 
 
-__all__ = ["CONTACT_KB", "Cb", "LAST", "PAGE", "amount", "btn", "drop", "esc", "kb", "page_row", "show"]
+__all__ = ["CONTACT_KB", "Cb", "LAST", "PAGE", "amount", "btn", "drop", "esc", "kb", "page_row", "share", "show"]

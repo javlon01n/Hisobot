@@ -9,7 +9,7 @@ from ..models import Role
 from ..money import InputError
 from ..shops import ROLE_NAMES
 from .docs import Draft
-from .phone import is_own, not_in_step, verify_own
+from .phone import STATES, is_own, not_in_step, verify_own
 from .owner import panel as owner_panel
 from .shop import panel as shop_panel
 from .ui import CONTACT_KB, Cb, amount, btn, esc, kb, show
@@ -21,7 +21,7 @@ async def partner_panel(event, s, user, partner_id: int) -> None:
     await show(
         event,
         f"🏪 <b>{esc(shop.name)}</b>\n{esc(p.name)}\n\n{amount(ledger.balance_for_partner(b))}",
-        kb([btn("📄 Ҳужжатлар", "cdl", id=p.id), btn("📊 Далолатнома", "cak", id=p.id)], [btn("🔄 Янгилаш", "cl", id=p.id)], [btn("🏠 Бош саҳифа", "home")]),
+        kb([btn("📄 Ҳужжатлар", "cdl", id=p.id), btn("📊 Далолатнома: PDF, Excel", "cak", id=p.id)], [btn("🔄 Янгилаш", "cl", id=p.id)], [btn("🏠 Бош саҳифа", "home")]),
     )
 
 
@@ -66,6 +66,8 @@ def make() -> Router:
             await show(m, f"📝 Сақланмаган ёзув бор: {len(d['items'])} та товар.", kb(
                 [btn("▶️ Давом эттириш", "dback")], [btn("🗑 Ташлаб, менюга ўтиш", "home")]))
             return
+        if await state.get_state() in STATES:  # raqam so'ragan pastki tugmalar yopiladi
+            await m.answer("🏠", reply_markup=ReplyKeyboardRemove())
         await state.clear()
         await home(m, s, user, is_owner)
 
