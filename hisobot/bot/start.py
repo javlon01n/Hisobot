@@ -43,7 +43,7 @@ async def home(event, s, user, is_owner: bool) -> None:
         out = ["Танланг:"]
         out += [f"🏪 {esc(shop.name)}: {ROLE_NAMES[Role(m.role)]}" for shop, m in shops]
         out += [f"📒 {esc(shop.name)}: менинг ҳисобим" for shop, _ in accounts]
-        await show(event, "\n".join(out), kb(*rows))
+        await show(event, "\n\n".join(out), kb(*rows))
     elif not user.phone:
         message = event if isinstance(event, Message) else event.message
         await message.answer(

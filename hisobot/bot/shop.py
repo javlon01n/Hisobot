@@ -56,8 +56,8 @@ async def panel(event, s, user, shop_id: int) -> None:
                  f"\n\n🔴 Мен қарздорман:\n<b>{fmt_som(-sum(b for _, b in rows if b < 0))}</b>")
         top = sorted((x for x in rows if x[1]), key=lambda x: -abs(x[1]))[:5]
         if top:
-            text += "\n\n👥 <b>Энг катта қарзлар</b>\n" + "\n".join(
-                f"{mark(b)} {esc(p.name)}: <b>{fmt_money(abs(b))}</b>" for p, b in top)
+            text += "\n\n👥 <b>Энг катта қарзлар</b>\n\n" + "\n\n".join(
+                f"{mark(b)} {esc(p.name)}\n<b>{fmt_money(abs(b))}</b>" for p, b in top)
     if in_grace(shop):
         text += f"\n\n⚠️ Обуна {shop.paid_until:%d.%m.%Y} да тугаган. Тез орада ёзиш ёпилади."
     elif not can_write(shop):
@@ -116,8 +116,8 @@ async def partner_card(event, s, user, shop_id: int, partner_id: int) -> None:
         text += f"\n<i>{words(b)}</i>"
     docs, _ = await D.listing(s, p, 0, 5)
     if docs:
-        text += "\n\n🧾 <b>Охирги ёзувлар</b>\n" + "\n".join(
-            f"{'❌ ' if x.cancelled_at else ''}{x.doc_date:%d.%m} {D.SHOP_NAMES[Kind(x.kind)]}: <b>{fmt_money(x.total)}</b>"
+        text += "\n\n🧾 <b>Охирги ёзувлар</b>\n\n" + "\n\n".join(
+            f"{'❌ ' if x.cancelled_at else ''}{x.doc_date:%d.%m} {D.SHOP_NAMES[Kind(x.kind)]}\n<b>{fmt_money(x.total)}</b>"
             for x in docs)
     await show(event, text, kb(
         *([[btn(t, "dnew", shop.id, p.id, k)] for k, t in TITLES.items()] if can_write(shop) else []),
@@ -138,7 +138,7 @@ async def member_list(event, s, user, shop_id: int) -> None:
         if m.role != Role.main:
             rows.append([btn(f"❌ {m.phone}", "mdel", shop.id, m.id)])
     me = await event.bot.me()
-    await show(event, "🔑 <b>Админлар</b>\n\n" + "\n".join(lines)
+    await show(event, "🔑 <b>Админлар</b>\n\n" + "\n\n".join(lines)
                + f"\n\nЯнги админга ҳавола: https://t.me/{me.username}?start=a",
                kb(*rows, [btn("➕ Админ қўшиш", "mnew", shop.id)], [btn("⬅️ Орқага", "sh", shop.id)]))
 

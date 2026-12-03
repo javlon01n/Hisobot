@@ -68,12 +68,12 @@ async def report(event, s, user, shop_id: int, code: str) -> None:
     for kind, title in ((Kind.sale, "Нима сотилди"), (Kind.purchase, "Нима олинди")):
         top = await R.top_products(s, shop.id, kind, start, end)
         if top:
-            out.append(f"<b>{title}:</b>\n" + "\n".join(
+            out.append(f"<b>{title}:</b>\n\n" + "\n\n".join(
                 f"{esc(n)}, {fmt_qty(q, u)}\n<b>{fmt_money(v)} сўм</b>" for n, u, q, v in top))
     for kind, title in ((Kind.sale, "Кимга сотилди"), (Kind.purchase, "Кимдан олинди")):
         top = await R.top_partners(s, shop.id, kind, start, end)
         if top:
-            out.append(f"<b>{title}:</b>\n" + "\n".join(f"{esc(n)}\n<b>{fmt_som(v)}</b>" for n, v in top))
+            out.append(f"<b>{title}:</b>\n\n" + "\n\n".join(f"👤 {esc(n)}\n<b>{fmt_som(v)}</b>" for n, v in top))
     await show(event, "\n\n".join(out), kb(
         [btn("7 кун", "rep", shop.id, arg="week")],
         [btn("Бугун", "rep", shop.id, arg="day"), btn("Бу ой", "rep", shop.id, arg="month")],
@@ -88,8 +88,8 @@ async def debts(event, s, user, shop_id: int) -> None:
     out = ["💰 <b>Қарздорлар</b>"]
     for title, sign in (("Менга қарздор", 1), ("Мен қарздорман", -1)):
         part = sorted(((b * sign, p) for p, b in rows if b * sign > 0), key=lambda x: -x[0])
-        out.append(f"{title}, жами:\n<b>{fmt_som(sum(b for b, _ in part))}</b>\n\n" + "\n".join(
-            [f"{esc(p.name)}\n<b>{fmt_money(b)}</b>" for b, p in part[:15]]
+        out.append(f"{title}, жами:\n<b>{fmt_som(sum(b for b, _ in part))}</b>\n\n" + "\n\n".join(
+            [f"👤 {esc(p.name)}\n<b>{fmt_money(b)}</b>" for b, p in part[:15]]
             + ([f"... яна {len(part) - 15} та"] if len(part) > 15 else [])))
     await show(event, "\n\n".join(out), kb([btn("⬅️ Орқага", "rep", shop.id, arg="month")]))
 

@@ -541,7 +541,7 @@ def make() -> Router:
     @in_draft(StateFilter(Draft), Cb.filter(F.do == "ddel"))
     async def choose_delete(c: CallbackQuery, state: FSMContext):
         items = (await state.get_data())["items"]
-        await show(c, "Қайси товар олиб ташлансин?\n\n" + "\n".join(
+        await show(c, "Қайси товар олиб ташлансин?\n\n" + "\n\n".join(
             f"{n}. {esc(i['name'][:45])}\n<b>{fmt_money(i['total'])}</b>" for n, i in enumerate(items, 1)), kb(
             *[[btn(f"{n}. {i['name']}", "dpop", arg=f"{n - 1}-{len(items)}")]
               for n, i in enumerate(items, 1)], [btn("⬅️ Орқага", "dback")]))
