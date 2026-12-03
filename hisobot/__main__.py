@@ -21,9 +21,9 @@ async def main() -> None:
         if n := await numbers.renumber_old(s):
             logging.info("Yangi ko'rinishdagi raqam olgan eski hujjatlar: %d", n)
     bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode="HTML"))
+    # Raqam ulashish menyuda yo'q: ro'yxatdan o'tmagan odamga /start tugmani o'zi ko'rsatadi.
     await bot.set_my_commands([
-        BotCommand(command="start", description="Бош саҳифа: кирим, чиқим, ҳисобот"),
-        BotCommand(command="raqam", description="Рақамни улашиш")])
+        BotCommand(command="start", description="Бош саҳифа: кирим, чиқим, ҳисобот")])
     await build(sessions, cfg.owner_ids).start_polling(bot)
 
 
